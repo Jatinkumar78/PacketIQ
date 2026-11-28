@@ -175,6 +175,11 @@ class ExtractionResult:
     # file was transferred in the clear.
     file_transfers: dict = field(default_factory=dict)
 
+    # User display names from SAMR QueryUserInfo responses: {samaccountname ->
+    # full name}, e.g. {"gmcdowell": "Gabriel McDowell"}. The answer to "the full
+    # name of the user". Empty when the capture carries no SAMR user info.
+    samr: dict = field(default_factory=dict)
+
     # Offline recovery (opt-in, --crack): the cracked password, the decrypted WinRM
     # commands and the flag. Empty unless the user asked for the offline step.
     offline: dict = field(default_factory=dict)

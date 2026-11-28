@@ -2768,7 +2768,10 @@ function renderHostIdentity(d){
     let name = h.hostname ? esc(h.hostname) : '<span style="color:var(--text-sub)">&mdash;</span>';
     if(h.fqdn) name += '<br><span style="font-size:11px;color:var(--text-sub)">'+esc(h.fqdn)+'</span>';
     const infected = h.infected ? ' <span class="badge badge-CRITICAL">INFECTED</span>' : '';
-    const user = (h.users&&h.users.length) ? esc(h.users.join(', ')) : '<span style="color:var(--text-sub)">&mdash;</span>';
+    const fulls = h.user_full_names || {};
+    const user = (h.users&&h.users.length)
+      ? h.users.map(u => esc(u) + (fulls[u] ? ' <span style="color:var(--text-sub);font-weight:400">('+esc(fulls[u])+')</span>' : '')).join(', ')
+      : '<span style="color:var(--text-sub)">&mdash;</span>';
     const os = h.os ? esc(h.os) : '<span style="color:var(--text-sub)">&mdash;</span>';
     return `<tr${h.infected?' style="background:var(--crit-bg)"':''}>
       <td class="ip-text">${esc(h.ip)}${infected}</td>

@@ -189,6 +189,7 @@ def build_host_identity(
     netsupport: dict | None,
     open_ports: dict | None,
     dns_queries: list | None,
+    user_full_names: dict | None = None,
 ) -> list[dict]:
     """One profile per internal host, the single source of truth for every
     consumer: the two copilot contexts, the CLI panel and the web panel.
@@ -202,6 +203,9 @@ def build_host_identity(
     host_names = host_names or {}
     kerberos = kerberos or {}
     dns_queries = dns_queries or []
+    # Keyed by lower-case account, so the Kerberos user (any case) joins to its
+    # SAMR display name — and only a real user ever gets a name attached.
+    user_full_names = {str(k).lower(): v for k, v in (user_full_names or {}).items()}
 
     channels = _rat_channels(netsupport)
     infected_by_ip: dict[str, dict] = {c["client"]: c for c in channels if c.get("client")}
@@ -227,13 +231,16 @@ def build_host_identity(
 
         role = "domain controller" if is_dc else _endpoint_role(hostname, names["role"])
         chan = infected_by_ip.get(ip)
+        users = _users_for(ip, kerberos)
         profiles.append({
             "ip": ip,
             "mac": mac,
             "hostname": hostname,
             "fqdn": names["fqdn"],
             "os": names["os"],
-            "users": _users_for(ip, kerberos),
+            "users": users,
+            "user_full_names": {u: user_full_names[u.lower()] for u in users
+                                if u.lower() in user_full_names},
             "role": role,
             "name_sources": name_sources,
             "realm": _realm(kerberos) if is_dc else "",
@@ -273,12 +280,14 @@ def host_identity_section(
     netsupport: dict | None,
     open_ports: dict | None,
     dns_queries: list | None,
+    user_full_names: dict | None = None,
 ) -> str:
     """Render the HOST IDENTITY section (and the RAT C2 block when a RAT is
     present) for the copilot context, or "" when there is no internal host to
     profile and no RAT."""
     profiles = build_host_identity(
-        ip_to_mac, mac_to_ips, host_names, kerberos, netsupport, open_ports, dns_queries)
+        ip_to_mac, mac_to_ips, host_names, kerberos, netsupport, open_ports, dns_queries,
+        user_full_names)
     channels = _rat_channels(netsupport)
     if not profiles and not channels:
         return ""
@@ -301,6 +310,9 @@ def host_identity_section(
             if p["users"]:
                 lines.append(f"        Windows user    : {', '.join(p['users'])}   "
                              "(Kerberos AS-REQ, non-machine account)")
+            for acct, full in (p["user_full_names"] or {}).items():
+                lines.append(f"        Full name       : {full}   (user {acct}, from SAMR user info)")
+                lines.append(f"        ANSWER — full name of the user {acct}: {full}")
             if p["os"]:
                 lines.append(f"        Operating system: {p['os']} (announced)")
             role = p["role"] + (f" for realm {p['realm']}" if p["realm"] else "")
@@ -362,12 +374,14 @@ def host_identity_payload(
     netsupport: dict | None,
     open_ports: dict | None,
     dns_queries: list | None,
+    user_full_names: dict | None = None,
 ) -> dict:
     """JSON-ready view for the web Assets panel: the host profiles and the RAT C2
     channels, built from the one ``build_host_identity`` so the panel, the CLI and
     the copilot never disagree."""
     profiles = build_host_identity(
-        ip_to_mac, mac_to_ips, host_names, kerberos, netsupport, open_ports, dns_queries)
+        ip_to_mac, mac_to_ips, host_names, kerberos, netsupport, open_ports, dns_queries,
+        user_full_names)
     return {
         "hosts": profiles,
         "rat": {

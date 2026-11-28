@@ -276,6 +276,7 @@ class _Result:
         self.netsupport = kw.get("netsupport", {})
         self.service_exposure = kw.get("service_exposure", {})
         self.dns_queries = kw.get("dns_queries", [])
+        self.samr = kw.get("samr", {})
 
 
 def _panel_output(result) -> str:
@@ -305,6 +306,51 @@ def test_cli_panel_shows_hosts_and_the_rat_c2():
     assert "00:12:f0:e5:17:43" in out
     assert "INFECTED" in out
     assert "93.152.209.36:443" in out
+
+
+# ── user full name (SAMR) ─────────────────────────────────────────────────────
+
+def test_full_name_joins_to_the_kerberos_user():
+    profiles = _build(user_full_names={"edward.winslow": "Edward Winslow"})
+    victim = next(p for p in profiles if p["ip"] == "10.11.10.147")
+    assert victim["user_full_names"] == {"edward.winslow": "Edward Winslow"}
+
+
+def test_full_name_join_is_case_insensitive():
+    profiles = _build(user_full_names={"EDWARD.WINSLOW": "Edward Winslow"})
+    victim = next(p for p in profiles if p["ip"] == "10.11.10.147")
+    assert victim["user_full_names"] == {"edward.winslow": "Edward Winslow"}
+
+
+def test_a_full_name_for_a_non_user_is_never_attached():
+    # A stray SAMR pair that is not a real user on any host surfaces nowhere.
+    profiles = _build(user_full_names={"domain computers": "Not A Person"})
+    assert all(p["user_full_names"] == {} for p in profiles)
+
+
+def test_section_states_the_full_name_and_an_answer_line():
+    section = hi.host_identity_section(
+        IP_TO_MAC, MAC_TO_IPS, HOST_NAMES, KERBEROS, NETSUPPORT, OPEN_PORTS, DNS,
+        {"edward.winslow": "Edward Winslow"})
+    assert "Full name       : Edward Winslow" in section
+    assert "ANSWER — full name of the user edward.winslow: Edward Winslow" in section
+
+
+def test_payload_carries_the_full_name():
+    payload = hi.host_identity_payload(
+        IP_TO_MAC, MAC_TO_IPS, HOST_NAMES, KERBEROS, NETSUPPORT, OPEN_PORTS, DNS,
+        {"edward.winslow": "Edward Winslow"})
+    victim = next(h for h in payload["hosts"] if h["ip"] == "10.11.10.147")
+    assert victim["user_full_names"]["edward.winslow"] == "Edward Winslow"
+
+
+def test_cli_panel_shows_the_user_full_name():
+    out = _panel_output(_Result(
+        ip_to_mac=IP_TO_MAC, mac_to_ips=MAC_TO_IPS, host_names=HOST_NAMES,
+        kerberos=KERBEROS, netsupport=NETSUPPORT,
+        service_exposure={("10.11.10.147", 137, "UDP"): {"state": "open", "service": "NetBIOS-NS"}},
+        dns_queries=DNS, samr={"full_names": {"edward.winslow": "Edward Winslow"}}))
+    assert "Edward Winslow" in out
 
 
 def test_cli_panel_names_an_unidentified_host():

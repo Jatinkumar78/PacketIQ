@@ -426,6 +426,7 @@ def _host_identity(result: ExtractionResult) -> str:
         getattr(result, "netsupport", None),
         open_ports_from_exposure(getattr(result, "service_exposure", None)),
         getattr(result, "dns_queries", None),
+        (getattr(result, "samr", None) or {}).get("full_names"),
     )
 
 

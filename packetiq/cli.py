@@ -1114,6 +1114,7 @@ def _print_host_identity(result) -> None:
         netsupport,
         open_ports_from_exposure(getattr(result, "service_exposure", None)),
         getattr(result, "dns_queries", None),
+        (getattr(result, "samr", None) or {}).get("full_names"),
     )
     channels = netsupport.get("channels") or []
     if not profiles and not channels:
@@ -1131,6 +1132,8 @@ def _print_host_identity(result) -> None:
         bits = [f"MAC {p['mac']}"]
         if p["users"]:
             bits.append(f"user {', '.join(p['users'])}")
+        if p["user_full_names"]:
+            bits.append(f"name {', '.join(p['user_full_names'].values())}")
         if p["os"]:
             bits.append(p["os"])
         if p["fqdn"]:

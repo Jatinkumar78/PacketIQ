@@ -850,6 +850,10 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
         # RAT facts the CLI copilot does.
         "netsupport":    getattr(result, "netsupport", {}) or {},
         "host_names":    getattr(result, "host_names", {}) or {},
+        # User display names from SAMR ({samaccountname -> full name}), so the web
+        # copilot and Assets panel can answer "the full name of the user" the same
+        # way the CLI copilot does.
+        "samr":          getattr(result, "samr", {}) or {},
         # Files carved out of the reassembled streams (name, URL, type, size,
         # MD5/SHA-1/SHA-256), so the web copilot and Files panel can answer "the
         # SHA-256 of the EXE from host:port" exactly as the CLI copilot does.
@@ -888,7 +892,8 @@ def _attach_host_identity(data: dict) -> None:
     data["host_identity"] = host_identity_payload(
         data.get("ip_to_mac"), data.get("mac_to_ips"), data.get("host_names"),
         data.get("kerberos"), data.get("netsupport"),
-        data.get("open_ports"), data.get("dns_queries"))
+        data.get("open_ports"), data.get("dns_queries"),
+        (data.get("samr") or {}).get("full_names"))
 
 
 def _attach_file_transfers(data: dict) -> None:
@@ -1328,7 +1333,8 @@ def _build_chat_context(result: dict) -> str:
     identity = host_identity_section(
         result.get("ip_to_mac"), result.get("mac_to_ips"), result.get("host_names"),
         result.get("kerberos"), result.get("netsupport"),
-        result.get("open_ports"), result.get("dns_queries"))
+        result.get("open_ports"), result.get("dns_queries"),
+        (result.get("samr") or {}).get("full_names"))
     if identity:
         lines.append("\n" + identity)
 

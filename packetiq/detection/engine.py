@@ -160,6 +160,11 @@ class DetectionEngine:
         _step("host_identity")
         from packetiq.detection import host_names as host_names_detect
         host_names_acc = host_names_detect.HostNameAccumulator()
+        # User display names ("Gabriel McDowell" behind "gmcdowell") from SAMR
+        # QueryUserInfo responses inside SMB2 — joined to the Kerberos user in the
+        # host-identity synthesis. Reads SMB2 payload; emits no event.
+        from packetiq.detection import samr as samr_detect
+        samr_acc = samr_detect.SamrAccumulator()
         with contextlib.suppress(Exception):
             from scapy.all import PcapReader
             with PcapReader(pcap_path) as reader:
@@ -178,6 +183,7 @@ class DetectionEngine:
                     http_acc.feed(pkt)
                     netsupport_acc.feed(pkt)
                     host_names_acc.feed(pkt)
+                    samr_acc.feed(pkt)
         with contextlib.suppress(Exception):
             events.extend(krb_acc.finalize())
             # Published even when nothing fired: a responder asking "which
@@ -212,6 +218,9 @@ class DetectionEngine:
             # No events of its own: a host announcing its name is identity
             # evidence, not an alert.
             result.host_names = host_names_acc.summary()
+        with contextlib.suppress(Exception):
+            # Also identity evidence, not an alert: the user's full name.
+            result.samr = samr_acc.summary()
         if tls_acc is not None:
             with contextlib.suppress(Exception):
                 events.extend(tls_acc.finalize())

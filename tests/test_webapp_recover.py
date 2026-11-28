@@ -403,6 +403,15 @@ def test_results_endpoint_carries_host_identity_panel_data(client):
         webapp._jobs.pop(job, None)
 
 
+def test_chat_context_and_attach_carry_the_user_full_name():
+    result = dict(_HOSTID_RESULT, samr={"full_names": {"edward.winslow": "Edward Winslow"}})
+    ctx = webapp._build_chat_context(result)
+    assert "ANSWER — full name of the user edward.winslow: Edward Winslow" in ctx
+    webapp._attach_host_identity(result)
+    victim = next(h for h in result["host_identity"]["hosts"] if h["ip"] == "10.11.10.147")
+    assert victim["user_full_names"]["edward.winslow"] == "Edward Winslow"
+
+
 _FT_SHA = "b789adce70c028a6d17be45ec34667aa95586350ee0c4057e75b138b1ad35061"
 _FT_RESULT = {
     "file_transfers": {
