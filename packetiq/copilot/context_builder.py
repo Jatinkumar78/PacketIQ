@@ -12,6 +12,7 @@ Design goals:
 from datetime import datetime
 
 from packetiq.copilot.credentials import credential_exposure_section
+from packetiq.copilot.file_transfers import file_transfers_section
 from packetiq.copilot.host_identity import host_identity_section, open_ports_from_exposure
 from packetiq.correlation.models import AttackChain
 from packetiq.detection.models import DetectionEvent
@@ -51,6 +52,7 @@ def build_context(
     sections.append(_protocol_distribution(result))
     sections.append(_network_topology(result))
     sections.append(_host_identity(result))
+    sections.append(_file_transfers(result))
     sections.append(_port_activity(result))
     sections.append(_discovered_services(result))
     sections.append(_cleartext_sessions(result))
@@ -425,6 +427,17 @@ def _host_identity(result: ExtractionResult) -> str:
         open_ports_from_exposure(getattr(result, "service_exposure", None)),
         getattr(result, "dns_queries", None),
     )
+
+
+def _file_transfers(result: ExtractionResult) -> str:
+    """Files carved out of the capture's reassembled streams, each with its name,
+    source URL, size and MD5/SHA-1/SHA-256, and the exact answer line for "the
+    SHA-256 of the EXE sent from host:port".
+
+    Shared verbatim with the web copilot (`webapp.app._build_chat_context`) so the
+    two answer a file-hash question identically. See `packetiq.copilot.file_transfers`.
+    """
+    return file_transfers_section(getattr(result, "file_transfers", None))
 
 
 def _credential_exposure(result: ExtractionResult) -> str:

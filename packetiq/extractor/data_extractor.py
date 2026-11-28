@@ -169,6 +169,12 @@ class ExtractionResult:
     # IP. Empty when the capture carries no such name-service traffic.
     host_names: dict = field(default_factory=dict)
 
+    # Files carved out of reassembled HTTP / FTP-DATA streams: name, URL, type,
+    # size and MD5/SHA-1/SHA-256, with who downloaded each one from where. The
+    # answer to "what is the SHA-256 of the EXE from host:port". Empty when no
+    # file was transferred in the clear.
+    file_transfers: dict = field(default_factory=dict)
+
     # Offline recovery (opt-in, --crack): the cracked password, the decrypted WinRM
     # commands and the flag. Empty unless the user asked for the offline step.
     offline: dict = field(default_factory=dict)

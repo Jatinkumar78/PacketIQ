@@ -403,6 +403,49 @@ def test_results_endpoint_carries_host_identity_panel_data(client):
         webapp._jobs.pop(job, None)
 
 
+_FT_SHA = "b789adce70c028a6d17be45ec34667aa95586350ee0c4057e75b138b1ad35061"
+_FT_RESULT = {
+    "file_transfers": {
+        "files": [{
+            "name": "runner_ilove.exe",
+            "url": "http://107.175.82.242:9000/wilow/runner_ilove.exe",
+            "file_type": "PE/EXE (Windows)", "is_executable": True, "size": 1646592,
+            "client": "10.10.1.128", "server": "107.175.82.242", "server_port": 9000,
+            "content_type": "binary/octet-stream",
+            "first_seen": 1.0, "first_seen_utc": "2026-10-01 19:30:36 UTC",
+            "malicious": False, "malware_label": "", "malware_source": "",
+            "md5": "cb50fe432a302b85845bc7ea98742c11",
+            "sha1": "425efc5636affb32f4a72f73b5b80c26c54b15bc",
+            "sha256": _FT_SHA,
+        }], "skipped_flows": 0,
+    },
+}
+
+
+def test_build_chat_context_carries_the_carved_file_hash():
+    ctx = webapp._build_chat_context(dict(_FT_RESULT))
+    assert "FILE TRANSFERS" in ctx
+    assert f"ANSWER — SHA-256 of the EXE sent from 107.175.82.242:9000: {_FT_SHA}" in ctx
+
+
+def test_attach_file_transfers_exposes_the_panel_payload():
+    data = dict(_FT_RESULT)
+    webapp._attach_file_transfers(data)
+    files = data["file_transfers_view"]["files"]
+    assert files[0]["name"] == "runner_ilove.exe" and files[0]["sha256"] == _FT_SHA
+
+
+def test_results_endpoint_carries_file_transfers_panel_data(client):
+    job = "ft-" + uuid.uuid4().hex
+    webapp._jobs[job] = {"status": "complete", "filename": "x.pcap",
+                         "result": dict(_FT_RESULT)}
+    try:
+        fv = (client.get(f"/api/results/{job}").json() or {}).get("file_transfers_view") or {}
+        assert fv["files"][0]["sha256"] == _FT_SHA
+    finally:
+        webapp._jobs.pop(job, None)
+
+
 def test_dns_query_names_dedups_skips_blank_and_caps():
     queries = ([{"qname": "a.com"}, {"qname": "a.com"}, {"qname": ""}, {"qname": "b.com"}]
                + [{"qname": f"h{i}.com"} for i in range(600)])

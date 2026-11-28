@@ -850,6 +850,10 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
         # RAT facts the CLI copilot does.
         "netsupport":    getattr(result, "netsupport", {}) or {},
         "host_names":    getattr(result, "host_names", {}) or {},
+        # Files carved out of the reassembled streams (name, URL, type, size,
+        # MD5/SHA-1/SHA-256), so the web copilot and Files panel can answer "the
+        # SHA-256 of the EXE from host:port" exactly as the CLI copilot does.
+        "file_transfers": getattr(result, "file_transfers", {}) or {},
         "ip_to_mac":     dict(getattr(result, "ip_to_mac", {}) or {}),
         "mac_to_ips":    {m: sorted(ips) for m, ips in (getattr(result, "mac_to_ips", {}) or {}).items()},
         "dns_queries":   _dns_query_names(result),
@@ -885,6 +889,15 @@ def _attach_host_identity(data: dict) -> None:
         data.get("ip_to_mac"), data.get("mac_to_ips"), data.get("host_names"),
         data.get("kerberos"), data.get("netsupport"),
         data.get("open_ports"), data.get("dns_queries"))
+
+
+def _attach_file_transfers(data: dict) -> None:
+    """Serialise the carved-file inventory into ``data["file_transfers_view"]`` for the
+    web Files panel: each file's name, URL, type, size and MD5/SHA-1/SHA-256, with who
+    downloaded it from where. The same `copilot.file_transfers` synthesis feeds the web
+    copilot and the CLI, so all surfaces report the same file and the same hash."""
+    from packetiq.copilot.file_transfers import file_transfers_payload
+    data["file_transfers_view"] = file_transfers_payload(data.get("file_transfers"))
 
 
 def _merge_results(results: list):
@@ -1318,6 +1331,16 @@ def _build_chat_context(result: dict) -> str:
         result.get("open_ports"), result.get("dns_queries"))
     if identity:
         lines.append("\n" + identity)
+
+    # File transfers — the files carved from the reassembled streams, each with its
+    # name, source URL, size and MD5/SHA-1/SHA-256, and the exact answer line for
+    # "the SHA-256 of the EXE sent from host:port". Front-loaded and shared verbatim
+    # with the CLI copilot (`context_builder._file_transfers`) so both answer a
+    # file-hash question identically. See `packetiq.copilot.file_transfers`.
+    from packetiq.copilot.file_transfers import file_transfers_section
+    transfers = file_transfers_section(result.get("file_transfers"))
+    if transfers:
+        lines.append("\n" + transfers)
 
     # Capture stats
     lines += [
@@ -3109,6 +3132,7 @@ def create_app() -> FastAPI:
         # may have landed after the result was first built), then serve it.
         _attach_credential_exposure(job["result"])
         _attach_host_identity(job["result"])
+        _attach_file_transfers(job["result"])
         # Exclude large blobs — they have dedicated endpoints
         payload = {k: v for k, v in job["result"].items() if k not in ("html_report", "misp")}
         return JSONResponse(payload)
@@ -3143,6 +3167,7 @@ def create_app() -> FastAPI:
             raise HTTPException(500, "Analysis failed.")
         _attach_credential_exposure(data)
         _attach_host_identity(data)
+        _attach_file_transfers(data)
         return JSONResponse({"job_id": job_id, **data})
 
     @app.get("/api/report/{job_id}.html")
@@ -3985,6 +4010,7 @@ def create_app() -> FastAPI:
         # so a Credentials-panel refresh after a manual recover shows the plaintext.
         _attach_credential_exposure(result)
         _attach_host_identity(result)
+        _attach_file_transfers(result)
         return data
 
     @app.get("/api/chat/{job_id}/status")

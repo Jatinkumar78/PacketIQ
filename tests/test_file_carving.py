@@ -475,3 +475,146 @@ def test_file_artifacts_combines_strings_and_metadata():
     assert "http://evil.test/x" in art["strings"] and "THM{both}" in art["strings"]
     assert art["metadata"]["title"] == "Report"
     assert file_carver._file_artifacts(b"MZ" + b"\x00" * 40, "PE/EXE (Windows)") == {}
+
+
+# ── TCP payload: Ethernet frame padding is not payload ────────────────────────
+
+def test_tcp_payload_drops_ethernet_padding_on_a_bare_ack():
+    """A 54-byte ACK padded to the 60-byte floor dissects with a trailing Padding
+    layer. Counted as payload it collided with the real first segment and truncated
+    the HTTP response line; stripped, the segment carries nothing."""
+    from scapy.packet import Padding
+    ack = Ether() / IP(src="1.1.1.1", dst="2.2.2.2") / TCP(sport=80, dport=5, flags="A")
+    parsed = Ether(bytes(ack) + b"\x00" * 6)        # NIC padding to 60 bytes
+    assert parsed[TCP].payload.getlayer(Padding) is not None
+    assert file_carver._tcp_payload(parsed) == b""
+
+
+def test_tcp_payload_keeps_data_and_strips_only_the_trailing_padding():
+    from scapy.packet import Padding
+    pkt = Ether() / IP(src="1.1.1.1", dst="2.2.2.2") / TCP(sport=80, dport=5) / b"MZ\x90\x90"
+    parsed = Ether(bytes(pkt) + b"\x00" * 2)        # 58-byte frame padded to 60
+    assert parsed[TCP].payload.getlayer(Padding) is not None
+    assert file_carver._tcp_payload(parsed) == b"MZ\x90\x90"
+
+
+def test_tcp_payload_handles_no_tcp_and_no_payload():
+    assert file_carver._tcp_payload(Ether() / IP(src="1.1.1.1", dst="2.2.2.2")) == b""
+    assert file_carver._tcp_payload(Ether() / IP() / TCP(sport=80, dport=5)) == b""
+
+
+# ── HTTP request parsing: learn the server endpoint, name the file ────────────
+
+def test_parse_request_reads_method_path_host_and_builds_the_url():
+    req = file_carver._parse_request(
+        b"GET /wilow/x.exe HTTP/1.1\r\nHost: h.example:9000\r\n\r\n", "45.33.32.156", 9000)
+    assert req["method"] == "GET" and req["path"] == "/wilow/x.exe"
+    assert req["filename"] == "x.exe" and req["host"] == "h.example:9000"
+    assert req["url"] == "http://h.example:9000/wilow/x.exe"
+
+
+def test_parse_request_without_a_host_header_falls_back_to_server_and_port():
+    req = file_carver._parse_request(b"GET /a/b.bin HTTP/1.0\r\n\r\n", "45.33.32.156", 9000)
+    assert req["url"] == "http://45.33.32.156:9000/a/b.bin"
+
+
+def test_parse_request_keeps_an_absolute_proxy_target_as_the_url():
+    req = file_carver._parse_request(b"GET http://proxy/x HTTP/1.1\r\nHost: p\r\n\r\n", "1.1.1.1", 8080)
+    assert req["url"] == "http://proxy/x" and req["filename"] == "x"
+
+
+def test_parse_request_rejects_non_requests():
+    assert file_carver._parse_request(b"MZ\x90\x90", "1.1.1.1", 80) is None          # not a method
+    assert file_carver._parse_request(b"GET /x HTTP/9.9\r\n", "1.1.1.1", 80) is None  # not HTTP/1.x
+    assert file_carver._parse_request(b"GETX nope", "1.1.1.1", 80) is None            # starts GET, malformed
+
+
+def test_response_content_type_parsed_absent_and_without_a_terminator():
+    s = b"HTTP/1.1 200 OK\r\nContent-Type: binary/octet-stream\r\n\r\nBODY"
+    assert file_carver._response_content_type(s) == "binary/octet-stream"
+    assert file_carver._response_content_type(b"HTTP/1.1 200 OK\r\nServer: x\r\n\r\nB") == ""
+    # no blank line yet: scan the head, and a parameter after ';' is dropped
+    assert file_carver._response_content_type(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8") == "text/html"
+
+
+def test_utc_formats_and_tolerates_a_bad_timestamp():
+    assert file_carver._utc(1759346400.0).endswith(" UTC")
+    assert file_carver._utc(float("nan")) == ""
+
+
+# ── Port-independent carving + the structured inventory ───────────────────────
+
+def test_a_download_on_a_nonstandard_port_is_carved_after_its_http_request():
+    """A server need not use a well-known port: the carver learns the HTTP endpoint
+    from the request and reassembles the download from tcp/9000, naming the file."""
+    acc = file_carver.FileCarverAccumulator()
+    req = (Ether() / IP(src="10.0.0.5", dst="45.33.32.156") /
+           TCP(sport=50000, dport=9000, seq=1) /
+           b"GET /wilow/runner.exe HTTP/1.1\r\nHost: 45.33.32.156:9000\r\n\r\n")
+    req.time = TS
+    acc.feed(req)
+    assert ("45.33.32.156", 9000) in acc.http_servers
+    # the request itself is never collected as a download
+    assert acc.segments == {}
+
+    _feed_stream(acc, _http_response(PE_FILE), src="45.33.32.156", dst="10.0.0.5",
+                 sport=9000, dport=50000)
+    events = acc.finalize()
+    assert len(events) == 1
+    assert events[0].evidence["sha256"] == hashlib.sha256(PE_FILE).hexdigest()
+    assert events[0].evidence["name"] == "runner.exe"
+    assert events[0].evidence["url"].endswith("/wilow/runner.exe")
+
+    files = acc.summary()["files"]
+    assert len(files) == 1
+    f = files[0]
+    assert f["name"] == "runner.exe" and f["server"] == "45.33.32.156" and f["server_port"] == 9000
+    assert f["client"] == "10.0.0.5"
+    assert f["url"] == "http://45.33.32.156:9000/wilow/runner.exe"
+    assert f["content_type"] == "application/octet-stream"
+    assert f["is_executable"] is True and f["malicious"] is False
+
+
+def test_summary_and_finalize_share_one_carve():
+    acc = file_carver.FileCarverAccumulator()
+    _feed_stream(acc, _http_response(PE_FILE))
+    first = acc.finalize()
+    assert acc._carved is not None                 # the carve was cached
+    files = acc.summary()["files"]
+    assert len(files) == 1 and files[0]["is_executable"]
+    assert acc.finalize() is first                 # the cache is reused, not recomputed
+    assert acc.summary()["skipped_flows"] == 0
+
+
+def test_summary_marks_a_known_malicious_file(monkeypatch):
+    sha = hashlib.sha256(PE_FILE).hexdigest()
+    store = IOCStore()
+    store.bad_hashes[sha] = IOCHit(indicator=sha, kind="hash", source="MalwareBazaar",
+                                   label="Emotet", severity=Severity.CRITICAL)
+    monkeypatch.setattr(file_carver, "_load_store", lambda: store)
+
+    acc = file_carver.FileCarverAccumulator()
+    _feed_stream(acc, _http_response(PE_FILE))
+    acc.finalize()
+    f = acc.summary()["files"][0]
+    assert f["malicious"] is True
+    assert f["malware_label"] == "Emotet" and f["malware_source"] == "MalwareBazaar"
+
+
+def test_summary_orders_malicious_first_then_executables(monkeypatch):
+    """A reviewer reads the known-bad file first, then the cleartext executables."""
+    sha = hashlib.sha256(PE_FILE).hexdigest()
+    store = IOCStore()
+    store.bad_hashes[sha] = IOCHit(indicator=sha, kind="hash", source="feed",
+                                   label="Bad", severity=Severity.CRITICAL)
+    monkeypatch.setattr(file_carver, "_load_store", lambda: store)
+
+    acc = file_carver.FileCarverAccumulator()
+    _feed_stream(acc, _http_response(PE_FILE), dst="10.0.0.1")                  # malicious PE over HTTP
+    _feed_stream(acc, ELF_FILE, src="45.33.32.156", dst="10.0.0.2",
+                 sport=20, dport=40000)                                          # benign ELF over FTP-DATA
+    acc.finalize()
+    files = acc.summary()["files"]
+    assert [f["malicious"] for f in files] == [True, False]
+    assert files[1]["content_type"] == ""          # FTP-DATA has no HTTP headers

@@ -476,6 +476,7 @@ def analyze(pcap_file: str, top: int, full: bool, alert: bool, alert_threshold: 
     if _rec:
         _print_offline_recovery(_rec)
     _print_host_identity(result)
+    _print_file_transfers(result)
     _print_credential_exposure(result)
 
     # ── Summary panel ──────────────────────────────────────────────────
@@ -1145,6 +1146,39 @@ def _print_host_identity(result) -> None:
             "warn")
 
 
+def _print_file_transfers(result) -> None:
+    """Visible panel: the files carved from the reassembled streams — name, type, size,
+    SHA-256 and who downloaded each from where. Reads the same carve the copilot does
+    (`result.file_transfers`), so the terminal and the AI agree. Prints nothing when no
+    file was carried in the clear.
+
+    Full-width status lines, not a table: a terminal fixed at 80 columns breaks a
+    64-char SHA-256 across a narrow cell, so each digest sits on its own line intact."""
+    from packetiq.copilot.file_transfers import build_file_transfers
+
+    files = build_file_transfers(getattr(result, "file_transfers", None))
+    if not files:
+        return
+
+    ui.print_section("FILE TRANSFERS", "files carved from the streams — name, type, SHA-256")
+    for f in files:
+        name = f.get("name") or "(unnamed)"
+        if f.get("malicious"):
+            tag, status = "MALICIOUS", "error"
+        elif f.get("is_executable"):
+            tag, status = "EXE", "warn"
+        else:
+            tag, status = f.get("file_type", "file"), "info"
+        ui.print_status(f"{name}  [{tag}]  {f.get('size', 0):,} bytes", status)
+        port = f.get("server_port")
+        src = f"{f.get('server', '')}:{port}" if port else f.get("server", "")
+        ui.print_status(f"    {f.get('client', '?')} ← {src}   {f.get('file_type', '')}", "info")
+        ui.print_status(f"    SHA-256 {f['sha256']}", "info")
+        if f.get("malicious") and f.get("malware_label"):
+            src_note = f" ({f['malware_source']})" if f.get("malware_source") else ""
+            ui.print_status(f"    verdict {f['malware_label']}{src_note}", "error")
+
+
 def _print_credential_exposure(result) -> None:
     """Visible panel: every credential the capture leaks or the attacker steals,
     aligned to the account that owns it and shown as plaintext where PacketIQ cracked
@@ -1363,6 +1397,7 @@ def chat(pcap_file: str, provider: str, model: str, do_crack: bool, wordlist: st
     if rec:
         _print_offline_recovery(rec)
     _print_host_identity(result)
+    _print_file_transfers(result)
     _print_credential_exposure(result)
 
     ui.print_section("AI COPILOT", "loading analysis context")

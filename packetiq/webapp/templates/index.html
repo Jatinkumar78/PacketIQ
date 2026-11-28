@@ -1238,6 +1238,24 @@ tbody tr:hover td{background:var(--surface2)}
           </div>
         </div>
 
+        <div id="filetransfers-block" style="display:none;margin-bottom:24px">
+          <div class="sec-header" style="margin-bottom:12px">
+            <div>
+              <div class="sec-title">File Transfers</div>
+              <div class="sec-sub">Files reassembled and carved from this capture&rsquo;s cleartext streams (HTTP / FTP&#8209;DATA), each hashed over the carved bytes &mdash; so the SHA&#8209;256 is the real file&rsquo;s hash. An executable sent in the clear is flagged, and a hash found in the bundled malware feed is marked malicious.</div>
+            </div>
+            <span class="result-count" id="filetransfers-count">0 files</span>
+          </div>
+          <div class="card" style="padding:0;overflow:hidden">
+            <div class="tbl-wrap">
+              <table>
+                <thead><tr><th>File</th><th>Type</th><th>Size</th><th>Downloaded by</th><th>From</th><th>SHA-256</th></tr></thead>
+                <tbody id="filetransfers-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
         <div class="sec-header" style="margin-bottom:12px">
           <div>
             <div class="sec-title">Device Inventory</div>
@@ -1985,6 +2003,8 @@ function resetPerCaptureFilters(){
   const htb = document.getElementById('hostid-tbody'); if(htb) htb.innerHTML = '';
   const hrt = document.getElementById('hostid-rat'); if(hrt) hrt.innerHTML = '';
   const hbk = document.getElementById('hostid-block'); if(hbk) hbk.style.display = 'none';
+  const ftb = document.getElementById('filetransfers-tbody'); if(ftb) ftb.innerHTML = '';
+  const fbk = document.getElementById('filetransfers-block'); if(fbk) fbk.style.display = 'none';
   _lastGraph = null;
   if(_graphAnim){ cancelAnimationFrame(_graphAnim); _graphAnim = null; }
   const gc = document.getElementById('net-graph');
@@ -2006,7 +2026,7 @@ function showResults(){
   focusDashboard();
   const d = resultData;
   renderDashboard(d); renderPredictions(d); renderEvents(d); renderChains(d);
-  renderNetwork(d); renderAssets(d); renderHostIdentity(d); renderCredentialExposure(d); renderAttribution(d);
+  renderNetwork(d); renderAssets(d); renderHostIdentity(d); renderFileTransfers(d); renderCredentialExposure(d); renderAttribution(d);
   renderSigma(d); renderTimeline(d); renderExports(d); updateHeader(d);
   renderIntelMatches();
   // Nav badges
@@ -2779,6 +2799,38 @@ function renderHostIdentity(d){
         </div>
       </div>`).join('');
   }
+}
+
+/* ── File Transfers ── */
+function renderFileTransfers(d){
+  const ft = (d && d.file_transfers_view) || {files:[]};
+  const files = ft.files || [];
+  const block = document.getElementById('filetransfers-block');
+  if(block) block.style.display = files.length ? '' : 'none';
+  const count = document.getElementById('filetransfers-count');
+  if(count) count.textContent = files.length + (files.length===1?' file':' files');
+
+  const body = document.getElementById('filetransfers-tbody');
+  if(body) body.innerHTML = files.map(f=>{
+    const name = f.name ? esc(f.name) : '<span style="color:var(--text-sub)">(unnamed)</span>';
+    let badge = '';
+    if(f.malicious) badge = ' <span class="badge badge-CRITICAL">MALICIOUS</span>';
+    else if(f.is_executable) badge = ' <span class="badge badge-MEDIUM">EXE</span>';
+    const tinted = f.malicious || f.is_executable;
+    const url = f.url ? '<br><span style="font-size:11px;color:var(--text-sub);word-break:break-all">'+esc(f.url)+'</span>' : '';
+    const from = esc((f.server||'') + (f.server_port ? (':'+f.server_port) : ''));
+    const verdict = (f.malicious && f.malware_label)
+      ? '<br><span style="font-size:11px;color:var(--critical);font-weight:600">'+esc(f.malware_label)+(f.malware_source?(' ('+esc(f.malware_source)+')'):'')+'</span>'
+      : '';
+    return `<tr${tinted?' style="background:var(--crit-bg)"':''}>
+      <td style="font-weight:600">${name}${badge}${url}</td>
+      <td style="color:var(--text-sub)">${esc(f.file_type||'')}</td>
+      <td class="mono" style="color:var(--text-sub);white-space:nowrap">${(f.size||0).toLocaleString()} B</td>
+      <td class="ip-text">${esc(f.client||'')}</td>
+      <td class="mono" style="color:var(--text-sub)">${from}</td>
+      <td class="mono" style="font-size:11px;word-break:break-all">${esc(f.sha256||'')}${verdict}</td>
+    </tr>`;
+  }).join('');
 }
 
 /* ── Credential Exposure ── */

@@ -218,6 +218,11 @@ class DetectionEngine:
         if carver_acc is not None:
             with contextlib.suppress(Exception):
                 events.extend(carver_acc.finalize())
+                # Structured inventory of the carved files (name, URL, type, size,
+                # MD5/SHA-1/SHA-256, who downloaded it from where), so the copilot
+                # answers a file-hash question as fact and the panels list the same
+                # files. Shares the one carve `finalize()` already ran.
+                result.file_transfers = carver_acc.summary()
 
         # ── Threat-intel enrichment (real OSINT feeds) ───────────────────
         _step("ioc_enrichment")
