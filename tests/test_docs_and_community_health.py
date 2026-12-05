@@ -126,6 +126,7 @@ def test_every_github_url_in_the_docs_names_this_repository():
         "https://github.com/SigmaHQ/",                # the SIGMA specification
         "https://github.com/markedjs/",               # vendored front-end library
         "https://github.com/kurkle/",                 # vendored front-end library
+        "https://github.com/astral-sh/",              # python-build-standalone (offline-install doc)
     )
     bad = []
     for path in URL_BEARING:

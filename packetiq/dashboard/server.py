@@ -17,6 +17,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from packetiq.attribution.engine import AttributionEngine
 from packetiq.correlation.engine import CorrelationEngine
@@ -28,6 +29,7 @@ from packetiq.timeline.builder import TimelineBuilder
 from packetiq.utils.helpers import format_bytes, format_duration, ts_to_str
 
 TEMPLATE_PATH = Path(__file__).parent / "templates" / "index.html"
+STATIC_DIR = Path(__file__).parent / "static"
 
 
 def launch_dashboard(pcap_path: str, port: int = 8080, open_browser: bool = True):
@@ -70,6 +72,9 @@ def _json_for_script(data: dict) -> str:
 
 def _build_app(data: dict) -> FastAPI:
     app = FastAPI(title="PacketIQ Dashboard", docs_url=None, redoc_url=None)
+    # Offline-first: serve the JS libraries (three.js, chart.js) from the bundled
+    # static dir rather than a CDN, so the dashboard renders on an air-gapped box.
+    app.mount("/vendor", StaticFiles(directory=STATIC_DIR / "vendor"), name="vendor")
     html_template = TEMPLATE_PATH.read_text(encoding="utf-8")
 
     @app.get("/", response_class=HTMLResponse)

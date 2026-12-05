@@ -113,6 +113,7 @@ packetiq = [
     "webapp/templates/*.html",
     "webapp/static/vendor/*.js",
     "dashboard/templates/*.html",
+    "dashboard/static/vendor/*",
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────

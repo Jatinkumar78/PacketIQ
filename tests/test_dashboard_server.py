@@ -159,6 +159,19 @@ def test_unicode_in_the_payload_survives_injection():
     assert "café-日本.pcap" in client.get("/").text
 
 
+def test_js_libraries_are_served_locally_not_from_a_cdn():
+    """Offline-first: three.js and chart.js must be served from /vendor, never a
+    CDN, or `packetiq dashboard` renders blank on an air-gapped box."""
+    client = TestClient(dash._build_app({"meta": {}}))
+    html = client.get("/").text
+    assert "/vendor/three.min.js" in html and "/vendor/chart.umd.min.js" in html
+    assert "cdnjs.cloudflare.com" not in html and "cdn.jsdelivr.net" not in html
+    for name, marker in (("three.min.js", b"Three.js"), ("chart.umd.min.js", b"Chart.js")):
+        resp = client.get(f"/vendor/{name}")
+        assert resp.status_code == 200, f"/vendor/{name} not served"
+        assert marker in resp.content
+
+
 # --------------------------------------------------------------------------- #
 #  launch_dashboard                                                             #
 # --------------------------------------------------------------------------- #
