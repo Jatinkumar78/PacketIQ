@@ -1215,6 +1215,18 @@ tbody tr:hover td{background:var(--surface2)}
             </table>
           </div>
         </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-header">
+            <div class="card-title">Domain Resolutions <span style="font-weight:400;color:var(--text-sub);font-size:12px">&mdash; which domain each external IP is (DNS answer / TLS SNI / HTTP Host)</span></div>
+            <span class="result-count" id="resolutions-count"></span>
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>External IP</th><th>Domain(s)</th></tr></thead>
+              <tbody id="resolutions-tbody"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <!-- ASSETS -->
@@ -2005,6 +2017,8 @@ function resetPerCaptureFilters(){
   const hbk = document.getElementById('hostid-block'); if(hbk) hbk.style.display = 'none';
   const ftb = document.getElementById('filetransfers-tbody'); if(ftb) ftb.innerHTML = '';
   const fbk = document.getElementById('filetransfers-block'); if(fbk) fbk.style.display = 'none';
+  const rtb = document.getElementById('resolutions-tbody'); if(rtb) rtb.innerHTML = '';
+  const rct = document.getElementById('resolutions-count'); if(rct) rct.textContent = '';
   _lastGraph = null;
   if(_graphAnim){ cancelAnimationFrame(_graphAnim); _graphAnim = null; }
   const gc = document.getElementById('net-graph');
@@ -2026,7 +2040,7 @@ function showResults(){
   focusDashboard();
   const d = resultData;
   renderDashboard(d); renderPredictions(d); renderEvents(d); renderChains(d);
-  renderNetwork(d); renderAssets(d); renderHostIdentity(d); renderFileTransfers(d); renderCredentialExposure(d); renderAttribution(d);
+  renderNetwork(d); renderAssets(d); renderHostIdentity(d); renderFileTransfers(d); renderResolutions(d); renderCredentialExposure(d); renderAttribution(d);
   renderSigma(d); renderTimeline(d); renderExports(d); updateHeader(d);
   renderIntelMatches();
   // Nav badges
@@ -2832,6 +2846,22 @@ function renderFileTransfers(d){
       <td class="ip-text">${esc(f.client||'')}</td>
       <td class="mono" style="color:var(--text-sub)">${from}</td>
       <td class="mono" style="font-size:11px;word-break:break-all">${esc(f.sha256||'')}${verdict}</td>
+    </tr>`;
+  }).join('');
+}
+
+/* ── Domain Resolutions (passive DNS) ── */
+function renderResolutions(d){
+  const recs = ((d && d.resolutions_view) || {}).resolutions || [];
+  const count = document.getElementById('resolutions-count');
+  if(count) count.textContent = recs.length + (recs.length===1 ? ' resolution' : ' resolutions');
+  const body = document.getElementById('resolutions-tbody');
+  if(body) body.innerHTML = recs.map(r=>{
+    const doms = (r.domains||[]).map(esc).join(', ');
+    const sus = r.notable ? ' <span class="badge badge-MEDIUM">SUSPICIOUS</span>' : '';
+    return `<tr${r.notable ? ' style="background:var(--crit-bg)"' : ''}>
+      <td class="ip-text">${esc(r.ip)}${sus}</td>
+      <td class="mono" style="word-break:break-all">${doms}</td>
     </tr>`;
   }).join('');
 }

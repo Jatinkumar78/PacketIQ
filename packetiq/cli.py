@@ -477,6 +477,7 @@ def analyze(pcap_file: str, top: int, full: bool, alert: bool, alert_threshold: 
         _print_offline_recovery(_rec)
     _print_host_identity(result)
     _print_file_transfers(result)
+    _print_domain_resolutions(result, events)
     _print_credential_exposure(result)
 
     # ── Summary panel ──────────────────────────────────────────────────
@@ -1182,6 +1183,27 @@ def _print_file_transfers(result) -> None:
             ui.print_status(f"    verdict {f['malware_label']}{src_note}", "error")
 
 
+def _print_domain_resolutions(result, events) -> None:
+    """Visible panel: which domain each suspicious external IP is (DNS answer / TLS
+    SNI / HTTP Host). Reads the same map the copilot does (`result.dns_resolutions`),
+    so the terminal and the AI agree. Shows the flagged / high-abuse-TLD resolutions;
+    the benign CDN bulk is summarised as a count. Prints nothing when none resolved."""
+    from packetiq.copilot.resolutions import build_resolutions
+
+    flagged = {getattr(e, "dst_ip", None) for e in events if getattr(e, "dst_ip", None)}
+    records = build_resolutions(getattr(result, "dns_resolutions", None), flagged)
+    if not records:
+        return
+    notable = [r for r in records if r["notable"]]
+    benign = len(records) - len(notable)
+
+    ui.print_section("DOMAIN RESOLUTIONS", "which domain each external IP is — DNS / SNI / HTTP")
+    for r in notable:
+        ui.print_status(f"{r['ip']}  ←  {', '.join(r['domains'])}", "warn")
+    if benign:
+        ui.print_status(f"    + {benign} more external IPs resolved to common CDN / cloud domains", "info")
+
+
 def _print_credential_exposure(result) -> None:
     """Visible panel: every credential the capture leaks or the attacker steals,
     aligned to the account that owns it and shown as plaintext where PacketIQ cracked
@@ -1401,6 +1423,7 @@ def chat(pcap_file: str, provider: str, model: str, do_crack: bool, wordlist: st
         _print_offline_recovery(rec)
     _print_host_identity(result)
     _print_file_transfers(result)
+    _print_domain_resolutions(result, events)
     _print_credential_exposure(result)
 
     ui.print_section("AI COPILOT", "loading analysis context")

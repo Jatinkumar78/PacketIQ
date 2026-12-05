@@ -443,3 +443,59 @@ def dns_first_question(dns):
     """The first DNS question record, or None when the message carries none."""
     qs = dns_questions(dns)
     return qs[0] if qs else None
+
+
+def dns_a_answers(dns) -> list:
+    """The ``(name, address)`` pairs of the A / AAAA answer records in a scapy DNS
+    reply — the domain→IP resolutions a passive-DNS view is built from.
+
+    Reads the ``an`` answer section the same deprecation-safe way ``dns_questions``
+    reads ``qd`` (scapy 2.5 made it a PacketListField), and keeps only address
+    records: type 1 = A, 28 = AAAA. A CNAME or other RR type is skipped, so the
+    name returned is always paired with a real address."""
+    an = getattr(dns, "an", None)
+    if not an:
+        return []
+    records = list(an) if isinstance(an, list) else [an]
+    out: list = []
+    for rr in records:
+        if getattr(rr, "type", None) not in (1, 28):
+            continue
+        name = getattr(rr, "rrname", b"")
+        if isinstance(name, bytes):
+            name = name.decode("utf-8", "replace")
+        name = str(name).rstrip(".").lower()
+        addr = getattr(rr, "rdata", "")
+        addr = addr.decode("utf-8", "replace") if isinstance(addr, bytes) else str(addr)
+        if name and addr:
+            out.append((name, addr))
+    return out
+
+
+def tls_client_hello_sni(payload: bytes) -> str:
+    """Best-effort SNI (server name) from a TLS ClientHello, or "" for anything
+    that is not one or is malformed/partial — never raises. The server name a
+    client asks for is, for an HTTPS flow, the domain behind the destination IP."""
+    try:
+        if len(payload) < 45 or payload[0] != 0x16 or payload[5] != 0x01:
+            return ""                                   # not a handshake ClientHello
+        pos = 43                                        # record(5)+hs hdr(4)+ver(2)+random(32)
+        sid_len = payload[pos]; pos += 1 + sid_len      # session id
+        cs_len = (payload[pos] << 8) | payload[pos + 1]; pos += 2 + cs_len   # cipher suites
+        comp_len = payload[pos]; pos += 1 + comp_len    # compression methods
+        if pos + 2 > len(payload):
+            return ""
+        ext_total = (payload[pos] << 8) | payload[pos + 1]; pos += 2
+        end = min(len(payload), pos + ext_total)
+        while pos + 4 <= end:
+            etype = (payload[pos] << 8) | payload[pos + 1]
+            elen = (payload[pos + 2] << 8) | payload[pos + 3]
+            pos += 4
+            if etype == 0x0000 and pos + 5 <= len(payload):        # server_name
+                name_len = (payload[pos + 3] << 8) | payload[pos + 4]
+                start = pos + 5
+                return payload[start:start + name_len].decode("latin-1", "replace")
+            pos += elen
+    except Exception:
+        return ""
+    return ""

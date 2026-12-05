@@ -412,6 +412,18 @@ def test_chat_context_and_attach_carry_the_user_full_name():
     assert victim["user_full_names"]["edward.winslow"] == "Edward Winslow"
 
 
+def test_chat_context_and_attach_carry_domain_resolutions():
+    result = {
+        "dns_resolutions": {"153.92.1.49": ["whitepepper.su"], "142.250.1.1": ["www.google.com"]},
+        "events": [{"dst_ip": "153.92.1.49"}],
+    }
+    ctx = webapp._build_chat_context(result)
+    assert "ANSWER — domain for 153.92.1.49: whitepepper.su" in ctx
+    webapp._attach_resolutions(result)
+    recs = result["resolutions_view"]["resolutions"]
+    assert any(r["ip"] == "153.92.1.49" and r["notable"] for r in recs)
+
+
 _FT_SHA = "b789adce70c028a6d17be45ec34667aa95586350ee0c4057e75b138b1ad35061"
 _FT_RESULT = {
     "file_transfers": {

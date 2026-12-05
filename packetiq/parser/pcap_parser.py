@@ -19,9 +19,11 @@ from scapy.layers.l2 import ARP, LLC, SNAP, STP
 from scapy.packet import Packet
 
 from packetiq.utils.helpers import (
+    dns_a_answers,
     dns_first_question,
     get_protocol_name,
     get_service_name,
+    tls_client_hello_sni,
 )
 
 
@@ -72,6 +74,12 @@ class RawPacketRecord:
     # who asked. This flag is what keeps a resolver's replies from being counted
     # as queries the resolver made.
     dns_is_response: bool = False
+    # (name, address) pairs from a reply's A / AAAA answers — the domain→IP
+    # resolutions behind the passive-DNS / "which domain is this IP" map.
+    dns_answers: list = field(default_factory=list)
+    # Server name requested in a TLS ClientHello — the domain behind an HTTPS
+    # destination IP, available even though the rest of the flow is encrypted.
+    tls_sni: str | None = None
     http_method: str | None = None
     http_host: str | None = None
     http_path: str | None = None
@@ -234,6 +242,9 @@ class PCAPParser:
                 if q is not None:
                     with contextlib.suppress(Exception):
                         record.dns_qname = q.qname.decode("utf-8", errors="replace").rstrip(".")
+                if record.dns_is_response:
+                    with contextlib.suppress(Exception):
+                        record.dns_answers = dns_a_answers(dns)
 
             # Read the start line off the wire first. Scapy binds its HTTP
             # dissector to TCP 80/8080 only, so trusting it alone left HTTP
@@ -241,6 +252,11 @@ class PCAPParser:
             # first space — dropping exactly the payload an injection carries.
             if tcp_payload:
                 self._sniff_http(tcp_payload, record)
+                # The TLS ClientHello names the domain behind the destination IP,
+                # which stays readable even when the rest of the flow is encrypted.
+                sni = tls_client_hello_sni(tcp_payload)
+                if sni:
+                    record.tls_sni = sni
 
             # Scapy's dissected layer then fills anything still unset.
             if pkt.haslayer(HTTPRequest):

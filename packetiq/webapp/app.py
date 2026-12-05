@@ -854,6 +854,9 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
         # copilot and Assets panel can answer "the full name of the user" the same
         # way the CLI copilot does.
         "samr":          getattr(result, "samr", {}) or {},
+        # Passive-DNS resolution map {ip: [domains]} so the web copilot and the
+        # Resolutions panel can answer "the domain from <C2 IP>".
+        "dns_resolutions": getattr(result, "dns_resolutions", {}) or {},
         # Files carved out of the reassembled streams (name, URL, type, size,
         # MD5/SHA-1/SHA-256), so the web copilot and Files panel can answer "the
         # SHA-256 of the EXE from host:port" exactly as the CLI copilot does.
@@ -903,6 +906,16 @@ def _attach_file_transfers(data: dict) -> None:
     copilot and the CLI, so all surfaces report the same file and the same hash."""
     from packetiq.copilot.file_transfers import file_transfers_payload
     data["file_transfers_view"] = file_transfers_payload(data.get("file_transfers"))
+
+
+def _attach_resolutions(data: dict) -> None:
+    """Serialise the passive-DNS resolution map into ``data["resolutions_view"]`` for
+    the web Resolutions panel: every external IP↔domain (suspicious first), with the
+    detector-flagged IPs marked. The same `copilot.resolutions` synthesis feeds the
+    web copilot and the CLI, so all surfaces name the same domain for an IP."""
+    from packetiq.copilot.resolutions import resolutions_payload
+    flagged = {e.get("dst_ip") for e in data.get("events", []) if e.get("dst_ip")}
+    data["resolutions_view"] = resolutions_payload(data.get("dns_resolutions"), flagged)
 
 
 def _merge_results(results: list):
@@ -1347,6 +1360,16 @@ def _build_chat_context(result: dict) -> str:
     transfers = file_transfers_section(result.get("file_transfers"))
     if transfers:
         lines.append("\n" + transfers)
+
+    # Domain resolutions — which domain each external IP is (DNS answer / TLS SNI /
+    # HTTP Host), suspicious ones called out with the exact answer line for "the
+    # domain from <C2 IP>". Shared verbatim with the CLI copilot
+    # (`context_builder._domain_resolutions`). See `packetiq.copilot.resolutions`.
+    from packetiq.copilot.resolutions import resolutions_section
+    _flagged = {e.get("dst_ip") for e in events if e.get("dst_ip")}
+    resolutions = resolutions_section(result.get("dns_resolutions"), _flagged)
+    if resolutions:
+        lines.append("\n" + resolutions)
 
     # Capture stats
     lines += [
@@ -3139,6 +3162,7 @@ def create_app() -> FastAPI:
         _attach_credential_exposure(job["result"])
         _attach_host_identity(job["result"])
         _attach_file_transfers(job["result"])
+        _attach_resolutions(job["result"])
         # Exclude large blobs — they have dedicated endpoints
         payload = {k: v for k, v in job["result"].items() if k not in ("html_report", "misp")}
         return JSONResponse(payload)
@@ -3174,6 +3198,7 @@ def create_app() -> FastAPI:
         _attach_credential_exposure(data)
         _attach_host_identity(data)
         _attach_file_transfers(data)
+        _attach_resolutions(data)
         return JSONResponse({"job_id": job_id, **data})
 
     @app.get("/api/report/{job_id}.html")
@@ -4017,6 +4042,7 @@ def create_app() -> FastAPI:
         _attach_credential_exposure(result)
         _attach_host_identity(result)
         _attach_file_transfers(result)
+        _attach_resolutions(result)
         return data
 
     @app.get("/api/chat/{job_id}/status")

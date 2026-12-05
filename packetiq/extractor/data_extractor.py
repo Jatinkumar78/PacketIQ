@@ -100,6 +100,10 @@ class ExtractionResult:
 
     # ── Application data ────────────────────────────────────
     dns_queries: list = field(default_factory=list)       # (ts, src, qname)
+    # Passive-DNS / resolution map {ip: [domains]} — the domain(s) each IP resolved
+    # from (DNS A/AAAA answers), was requested as (TLS SNI) or served (HTTP Host).
+    # The answer to "which domain is this IP / the domain from <C2 IP>".
+    dns_resolutions: dict = field(default_factory=dict)
     http_requests: list = field(default_factory=list)     # (ts, src, dst, method, host, path)
     http_responses: list = field(default_factory=list)    # (ts, src, dst, status)
 
@@ -260,6 +264,10 @@ class DataExtractor:
 
         # Observed software banners: (source, value) → set of IPs
         self._banners: dict = defaultdict(set)
+
+        # Passive-DNS resolution map: ip → {domains} from DNS answers, TLS SNI and
+        # HTTP Host. Deduped as sets here, sorted into lists in finalize().
+        self._resolutions: dict = defaultdict(set)
 
         # ARP accumulators
         self._arp_targets:     dict = defaultdict(set)   # sender_ip → {target_ip}
@@ -425,6 +433,17 @@ class DataExtractor:
                 "kind": record.display_protocol if record.display_protocol in ("mDNS", "LLMNR") else "DNS",
             })
 
+        # ── Domain resolution map (passive DNS) ──────────────
+        # Which domain each IP is, from the A/AAAA answers that resolved a name,
+        # the TLS SNI requested of a server, and the HTTP Host a request carried.
+        for name, addr in record.dns_answers:
+            self._add_resolution(addr, name)
+        if record.dst_ip:
+            if record.tls_sni:
+                self._add_resolution(record.dst_ip, record.tls_sni)
+            if record.http_host:
+                self._add_resolution(record.dst_ip, record.http_host)
+
         # ── HTTP ─────────────────────────────────────────────
         if record.has_http:
             if record.http_method:
@@ -505,6 +524,16 @@ class DataExtractor:
             # lower tuple sorts first: prefer non-link-local, prefer IPv4, prefer busier
             return (v4_ll or v6_ll, is_v6, -frames, ip)
         return sorted(ips, key=_rank)[0] if ips else None
+
+    def _add_resolution(self, ip: str, name: str) -> None:
+        """Record that `ip` resolves from / serves domain `name`, keeping only real
+        domain names — an IP literal (no letters) or an empty value is not a domain
+        resolution, and a trailing port or dot is trimmed."""
+        if not ip or not name:
+            return
+        host = name.strip().lower().split(":", 1)[0].rstrip(".")
+        if "." in host and any(c.isalpha() for c in host):
+            self._resolutions[ip].add(host)
 
     def _build_device_inventory(self, r: ExtractionResult) -> None:
         """Reconstruct the real device inventory from transmitting NICs.
@@ -662,6 +691,9 @@ class DataExtractor:
         # Device inventory — the true set of hosts that actually exist
         self._build_device_inventory(r)
         self._resolve_service_exposure(r)
+
+        # Domain resolution map (passive DNS): ip → sorted domains
+        r.dns_resolutions = {ip: sorted(d) for ip, d in self._resolutions.items() if d}
 
         # Sort DNS / HTTP chronologically
         r.dns_queries    = sorted(r.dns_queries,    key=lambda x: x["ts"])

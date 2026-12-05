@@ -14,6 +14,7 @@ from datetime import datetime
 from packetiq.copilot.credentials import credential_exposure_section
 from packetiq.copilot.file_transfers import file_transfers_section
 from packetiq.copilot.host_identity import host_identity_section, open_ports_from_exposure
+from packetiq.copilot.resolutions import resolutions_section
 from packetiq.correlation.models import AttackChain
 from packetiq.detection.models import DetectionEvent
 from packetiq.extractor.data_extractor import ExtractionResult
@@ -53,6 +54,7 @@ def build_context(
     sections.append(_network_topology(result))
     sections.append(_host_identity(result))
     sections.append(_file_transfers(result))
+    sections.append(_domain_resolutions(result, events))
     sections.append(_port_activity(result))
     sections.append(_discovered_services(result))
     sections.append(_cleartext_sessions(result))
@@ -439,6 +441,17 @@ def _file_transfers(result: ExtractionResult) -> str:
     two answer a file-hash question identically. See `packetiq.copilot.file_transfers`.
     """
     return file_transfers_section(getattr(result, "file_transfers", None))
+
+
+def _domain_resolutions(result: ExtractionResult, events: list[DetectionEvent]) -> str:
+    """Which domain each external IP is (DNS answer / TLS SNI / HTTP Host), with the
+    suspicious ones called out and the exact answer line for "the domain from <C2 IP>".
+
+    Shared verbatim with the web copilot (`webapp.app._build_chat_context`) so the two
+    answer a domain-from-IP question identically. See `packetiq.copilot.resolutions`.
+    """
+    flagged = {e.dst_ip for e in events if getattr(e, "dst_ip", None)}
+    return resolutions_section(getattr(result, "dns_resolutions", None), flagged)
 
 
 def _credential_exposure(result: ExtractionResult) -> str:
