@@ -63,3 +63,15 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+    ignore:
+      # The base image tracks the CI-tested interpreter: ci.yml runs the suite on
+      # 3.11 and 3.12, and pyproject's classifiers claim exactly those. A monthly
+      # nudge must not jump the container's Python ahead of that matrix — an image
+      # built on an interpreter the suite never runs is "support as a claim, not a
+      # fact", which this project refuses everywhere else. Patch updates (3.12.x,
+      # -slim digest refreshes) still flow; a minor/major Python bump is a
+      # deliberate change made together with the CI matrix and the classifiers.
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"

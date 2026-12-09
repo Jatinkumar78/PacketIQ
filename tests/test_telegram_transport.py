@@ -37,7 +37,9 @@ def _isolate(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize("token", [
-    "123456789:AAHrqUxE3n7bQZ8vXm2kLpTyWc4dFgHjKlQ",
+    # Assembled from parts, never a token-shaped literal, so secret scanners do
+    # not flag a fixture. `valid_token` only checks the 'digits:url-safe' shape.
+    "123456789:" + "A" * 35,           # BotFather shape: 9-digit id + 35 chars
     "12345:" + "A" * 20,
 ])
 def test_a_real_looking_bot_token_is_accepted(token):
@@ -50,7 +52,7 @@ def test_a_real_looking_bot_token_is_accepted(token):
     "123:short",                       # secret part too short
     "1234:" + "A" * 20,                # bot id too short
     "abcdefghi:" + "A" * 20,           # non-numeric bot id
-    "123456789 AAHrqUxE3n7bQZ8vXm2kLpTyWc4dFgHjKlQ",   # missing colon
+    "123456789 " + "A" * 35,           # missing colon
 ])
 def test_a_malformed_bot_token_is_rejected(token):
     assert tg.valid_token(token) is False
@@ -457,7 +459,8 @@ def test_a_send_after_a_long_gap_does_not_wait(monkeypatch):
 
 # ── The bot token must never reach an error string ───────────────────────────
 
-_FAKE_TOKEN = "1234567890:AAFAKEtokenFORtestingONLY_abcdefghij"
+# Assembled from parts, not a token-shaped literal — a fixture, not a credential.
+_FAKE_TOKEN = "1234567890:" + "A" * 35
 
 
 def _connection_error_naming_the_url(token: str):

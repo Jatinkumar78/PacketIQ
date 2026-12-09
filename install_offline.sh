@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# PacketIQ — OFFLINE installer for an air-gapped Linux box (Ubuntu x86_64).
+# PacketIQ — OFFLINE installer for an air-gapped box (Linux or macOS).
 # ===========================================================================
 # No internet required. Every dependency ships as a wheel under vendor/wheels/,
 # and PacketIQ is installed from them into a fresh .venv here.
@@ -9,19 +9,26 @@
 #   ./install_offline.sh analyze    # set up, then analyze the demo capture
 #   ./install_offline.sh webapp     # set up, then launch the web UI (:8080)
 #
-# Re-runnable: it rebuilds .venv from scratch each time, so a half-finished or
-# wrong-platform .venv (e.g. one copied from macOS on the USB stick) is replaced.
+# Windows uses install_offline.ps1 instead (same idea, PowerShell).
 #
-# Requirements on the target: CPython >= 3.11 for x86_64. Nothing else — not
-# system pip, not the python3-venv apt package: pip is run straight from the
-# bundled pip wheel, and the venv is created with --without-pip when ensurepip
-# is unavailable.
+# Re-runnable: it rebuilds .venv from scratch each time, so a half-finished or
+# wrong-platform .venv (e.g. one copied from another OS on the USB stick) is replaced.
+#
+# Requirements on the target: CPython >= 3.11.
+#   * Linux: x86_64 (glibc).
+#   * macOS: Apple Silicon (arm64). Intel Macs are not supported — 'cryptography'
+#     ships no in-policy Intel-macOS wheel (see vendor/README.md).
+# Nothing else — not system pip, not the python3-venv apt package: pip is run
+# straight from the bundled pip wheel, and the venv is created with --without-pip
+# when ensurepip is unavailable.
 # ===========================================================================
 set -eu
 cd "$(dirname "$0")"
 
 WHEELS="vendor/wheels"
 VENV=".venv"
+OS="$(uname -s)"
+case "$OS" in Darwin) OSNAME="macOS" ;; Linux) OSNAME="Linux" ;; *) OSNAME="$OS" ;; esac
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
 say()  { printf "${GREEN}* %s${NC}\n" "$1"; }
 info() { printf "${CYAN}  %s${NC}\n" "$1"; }
@@ -37,8 +44,10 @@ PIP_WHL=$(ls "$WHEELS"/pip-*.whl 2>/dev/null | head -1 || true)
 
 # 2) Find a CPython >= 3.11. Take the first candidate that MEETS the floor, not
 #    merely the first that exists (a stray python3.10 must not win over python3).
+#    $PYTHON overrides the search for a non-PATH interpreter.
 PY=""; SEEN=""
-for cand in python3.12 python3.11 python3.13 python3 python; do
+for cand in "${PYTHON:-}" python3.12 python3.11 python3.13 python3 python; do
+  [ -n "$cand" ] || continue
   command -v "$cand" >/dev/null 2>&1 || continue
   V=$("$cand" -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null) || continue
   SEEN="${SEEN:+$SEEN, }$cand($V)"
@@ -48,11 +57,26 @@ for cand in python3.12 python3.11 python3.13 python3 python; do
 done
 if [ -z "$PY" ]; then
   warn "PacketIQ needs CPython 3.11 or newer on this machine.${SEEN:+ Found: $SEEN.}"
-  warn "Ubuntu 22.04 ships only 3.10. Install a newer Python (offline options are in"
-  warn "vendor/README.md -> 'If the box has no Python 3.11+'), then re-run this script."
+  if [ "$OS" = "Darwin" ]; then
+    warn "Install one offline from a python.org .pkg (copied via USB) or a python-build-"
+    warn "standalone arm64 build — see vendor/README.md -> 'If the box has no Python 3.11+'."
+  else
+    warn "Ubuntu 22.04 ships only 3.10. Offline options (deadsnakes .deb, python-build-"
+    warn "standalone) are in vendor/README.md -> 'If the box has no Python 3.11+'."
+  fi
   exit 1
 fi
-say "Using $("$PY" --version) at $(command -v "$PY")"
+say "Using $("$PY" --version) at $(command -v "$PY") on $OSNAME $(uname -m)"
+
+# 2a) Guard the one platform the wheelhouse cannot serve: an Intel-architecture
+#     Python on macOS (native or under Rosetta). Warn loudly rather than fail
+#     cryptically three steps later — but keep going, so an arm64-native Python
+#     that merely reports oddly still proceeds to the real (clear) pip error.
+if [ "$OS" = "Darwin" ] && [ "$("$PY" -c 'import platform;print(platform.machine())' 2>/dev/null)" = "x86_64" ]; then
+  warn "This Python is Intel (x86_64). The offline wheelhouse supports Apple Silicon"
+  warn "(arm64) only — 'cryptography' ships no in-policy Intel-macOS wheel. If you have"
+  warn "an arm64 Python, run it with: PYTHON=/path/to/arm64/python ./install_offline.sh"
+fi
 
 # 3) (Re)create the virtual environment. Prefer a normal venv; if this box lacks
 #    the ensurepip bundle (python3-venv not installed), fall back to --without-pip
@@ -86,7 +110,7 @@ fi
 # Make sure the venv ends up with a real pip/setuptools/wheel too (handy, still offline).
 RUN_PIP install --no-index --find-links "$WHEELS" --upgrade pip setuptools wheel >/dev/null 2>&1 || true
 RUN_PIP install --no-index --find-links "$WHEELS" packetiq \
-  || die "Offline install failed. The wheelhouse may not match this Python ($("$PY" -c 'import sys;print("%d.%d"%sys.version_info[:2])') x86_64). See vendor/README.md."
+  || die "Offline install failed. The wheelhouse may not cover this platform/Python ($OSNAME $(uname -m), Python $("$PY" -c 'import sys;print("%d.%d"%sys.version_info[:2])')). See vendor/README.md."
 
 # 5) Verify the critical imports actually load (native wheels included).
 say "Verifying the install..."

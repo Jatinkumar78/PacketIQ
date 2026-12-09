@@ -224,7 +224,7 @@ sudo apt install -y python3.11 python3.11-venv
 
 On an older release where `python3.11` isn't in `apt`, add it first with `sudo add-apt-repository ppa:deadsnakes/ppa`. Then run `./quickstart.sh` and open **http://localhost:8080**. No `sudo` on a managed machine? If Python 3.11+ is already installed, `./quickstart.sh` works without the `apt` step.
 
-**Air-gapped / no internet?** PacketIQ ships a full offline bundle: every dependency is pre-downloaded as a wheel under `vendor/wheels/`. Copy the project folder to the target box (Linux x86_64, Python 3.11 / 3.12 / 3.13) and run [`./install_offline.sh`](install_offline.sh) — it builds a fresh venv and installs everything with **zero network**. Full guide: [vendor/README.md](vendor/README.md).
+**Air-gapped / no internet?** PacketIQ ships a full offline bundle: every dependency is pre-downloaded as a wheel under `vendor/wheels/`, for **Linux (x86_64), Windows (x86_64) and Apple-Silicon macOS**, each on Python 3.11 / 3.12 / 3.13. Copy the project folder to the target and run [`./install_offline.sh`](install_offline.sh) (Linux/macOS) or [`install_offline.bat`](install_offline.bat) (Windows) — it builds a fresh venv and installs everything with **zero network**. The copilot then runs against your local/bridged Ollama. Full guide: [vendor/README.md](vendor/README.md).
 
 </details>
 

@@ -115,7 +115,8 @@ def test_key_validation(client):
 
 
 # ── In-UI Telegram setup (no manual .env editing) ───────────────────────────
-_TG_TOKEN = "123456789:AAExampleToken0123456789abcdefghij"
+# Assembled from parts, not a token-shaped literal — a fixture, not a credential.
+_TG_TOKEN = "123456789:" + "A" * 35
 
 
 def test_telegram_status_starts_unconfigured(client):
