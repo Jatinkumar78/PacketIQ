@@ -17,7 +17,7 @@ abstract: >-
   PacketIQ is a defensive network forensics platform for SOC analysts, threat
   hunters and incident responders. It ingests packet captures, Zeek conn.log
   files, NetFlow and IPFIX exports, or a live interface, and produces an
-  evidence-backed analysis: 18 detection types across 12 detector modules,
+  evidence-backed analysis: 34 detection types across 21 detector modules,
   enrichment against verbatim snapshots of public OSINT threat-intelligence
   feeds, attack-chain correlation mapped to MITRE ATT&CK and the
   Lockheed Martin kill chain, and deployable output as pySigma-valid SIGMA
@@ -31,8 +31,8 @@ authors:
   - family-names: Kumar
     given-names: Jatin
     affiliation: "Birmingham City University"
-version: 1.1.0
-date-released: "2026-11-15"
+version: 2.0.0
+date-released: "2026-12-09"
 license: MIT
 repository-code: "https://github.com/Jatinkumar78/PacketIQ"
 url: "https://github.com/Jatinkumar78/PacketIQ"

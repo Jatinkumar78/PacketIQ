@@ -1,0 +1,96 @@
+name: Release
+
+# Everything outward-facing happens here, and only when a version tag is pushed.
+# ci.yml runs the tests on every branch and pull request and writes nothing; this
+# file is the publish step it deliberately leaves out: the GitHub Release and the
+# container image. Tagging `v2.0.0` (see docs/RELEASE.md) is what triggers it.
+on:
+  push:
+    tags:
+      - "v*"
+
+# Each job asks for only the scope it needs, nothing wider.
+permissions:
+  contents: read
+
+jobs:
+  build-release:
+    name: Build and publish the GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the Release and upload the built artifacts to it
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build wheel + sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      # The tag is v2.0.0 and the CHANGELOG heading is "## [2.0.0] — …". Pull that
+      # one section out and use it verbatim as the release body, so the notes are
+      # the changelog entry rather than an auto-generated list of commit subjects.
+      - name: Extract the changelog section for this tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { flag = 1; print; next }
+            /^## \[/ && flag { exit }
+            flag { print }
+          ' CHANGELOG.md > release_notes.md
+          echo "----- release_notes.md -----"
+          cat release_notes.md
+          # An empty body means the tag did not match a CHANGELOG heading; fail
+          # loudly here rather than publish a release with no notes.
+          test -s release_notes.md
+
+      - name: Publish the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: PacketIQ ${{ github.ref_name }}
+          body_path: release_notes.md
+          files: dist/*
+          fail_on_unmatched_files: true
+
+  docker-ghcr:
+    name: Build and push the image to ghcr.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push to GitHub Container Registry (GitHub Packages)
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ghcr image names must be lowercase, so the name is written out rather than
+      # derived from the mixed-case repository slug.
+      - name: Compute image tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/jatinkumar78/packetiq
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
