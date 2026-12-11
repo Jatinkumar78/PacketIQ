@@ -91,3 +91,52 @@ def test_bounding_the_query_leaves_ordinary_searches_alone():
     assert matches(summary, "10.0.0.9 http") is True
     assert matches(summary, "nomatch") is False
     assert matches(summary, "") is True
+
+
+# ── Wireshark-style boolean filters (or / and / not, quoted phrases) ──────────
+
+_HTTP = {"src": "10.0.0.2", "dst": "1.1.1.1:80", "proto": "TCP",
+         "service": "HTTP", "info": "GET /admin/login HTTP/1.1",
+         "protocols": ["tcp", "http"]}
+_DNS = {"src": "10.0.0.2", "dst": "8.8.8.8:53", "proto": "UDP",
+        "service": "DNS", "info": "Standard query A x.com",
+        "protocols": ["udp", "dns"]}
+_ARP = {"src": "10.0.0.2", "dst": "10.0.0.1", "proto": "ARP",
+        "service": "", "info": "who-has 10.0.0.1", "protocols": ["arp"]}
+_TLS = {"src": "10.0.0.2", "dst": "9.9.9.9:443", "proto": "TCP",
+        "service": "HTTPS", "info": "TLS Client Hello",
+        "protocols": ["tcp", "tls", "https"]}
+
+
+def test_or_operator_case_insensitive():
+    assert matches(_HTTP, "http or dns")
+    assert matches(_DNS, "http or dns")
+    assert not matches(_ARP, "http or dns")
+    assert matches(_HTTP, "HTTP OR DNS")        # operators are case-insensitive
+
+
+def test_and_operator_is_explicit_synonym():
+    assert matches(_TLS, "tls and 443")         # proto AND port-substring
+    assert matches(_TLS, "tls 443")             # same as implicit AND
+    assert not matches(_TLS, "tls and 9999")
+
+
+def test_not_and_bang_negation():
+    assert matches(_HTTP, "not arp") and not matches(_ARP, "not arp")
+    assert matches(_HTTP, "!arp") and not matches(_ARP, "!arp")
+    assert matches(_HTTP, "http not dns")       # http AND (not dns)
+    assert not matches(_HTTP, "http not tcp")   # tcp present → excluded
+
+
+def test_or_of_and_precedence():
+    q = "tls and 443 or arp"                     # (tls AND 443) OR arp
+    assert matches(_TLS, q)
+    assert matches(_ARP, q)
+    assert not matches(_DNS, q)
+
+
+def test_quoted_phrase_and_curly_quotes():
+    assert matches(_HTTP, '"GET /admin"')        # phrase with a space, literal
+    assert not matches(_HTTP, '"GET /secret"')
+    assert matches(_HTTP, "“GET /admin”")   # curly quotes accepted
+    assert matches(_HTTP, "‘GET /admin’")   # curly single quotes

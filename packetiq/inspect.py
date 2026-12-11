@@ -8,6 +8,7 @@ Used by the web "Packets" browser and the AI "explain this packet" feature.
 from __future__ import annotations
 
 import contextlib
+import functools
 import math
 import re
 
@@ -634,24 +635,89 @@ _MAX_QUERY_TOKENS = 32
 _MAX_QUERY_CHARS = 512
 
 
+# Smart/curly quotes are accepted as plain quotes (Wireshark 4.6-style
+# tolerance), so a phrase pasted from a document or chat still parses.
+_SMART_QUOTES = {"“": '"', "”": '"', "‘": "'", "’": "'"}
+# A token is a double/single-quoted phrase (kept whole, spaces and all) or a
+# run of non-whitespace.
+_QUERY_TOKEN_RE = re.compile(r'"[^"]*"|\'[^\']*\'|\S+')
+
+
+def _tokenize_query(q: str) -> list:
+    """Split a filter into (value, quoted) tokens, keeping quoted phrases whole."""
+    for ch, repl in _SMART_QUOTES.items():
+        if ch in q:
+            q = q.replace(ch, repl)
+    toks = []
+    for m in _QUERY_TOKEN_RE.findall(q)[:_MAX_QUERY_TOKENS]:
+        if len(m) >= 2 and m[0] == m[-1] and m[0] in ('"', "'"):
+            toks.append((m[1:-1], True))   # quoted phrase → literal substring
+        elif m:
+            toks.append((m, False))
+    return toks
+
+
+@functools.lru_cache(maxsize=256)
+def _parse_query(q: str) -> tuple:
+    """
+    Parse a filter string into OR-groups of (value, quoted, negate) AND-terms.
+
+    ``and`` / ``or`` / ``not`` (and ``!``) are case-insensitive operators unless
+    quoted; precedence is OR-of-ANDs, so ``tcp and 443 or arp`` reads as
+    ``(tcp AND 443) OR arp``.  Cached because /api/packets evaluates the same
+    query against every packet in the capture.
+    """
+    groups: list = [[]]
+    negate = False
+    for value, quoted in _tokenize_query(q):
+        low = value.lower()
+        if not quoted and low == "or":
+            groups.append([])
+            negate = False
+            continue
+        if not quoted and low == "and":
+            continue                       # implicit AND; operator is a no-op
+        if not quoted and low in ("not", "!"):
+            negate = True
+            continue
+        neg = negate
+        negate = False
+        if not quoted and value.startswith("!") and len(value) > 1:
+            neg = not neg                  # inline negation, e.g. !arp
+            value = value[1:]
+            low = value.lower()
+        groups[-1].append((low, quoted, neg))
+    return tuple(tuple(g) for g in groups if g)   # immutable, drop empty groups
+
+
 def matches(summary: dict, q: str) -> bool:
     """
-    Search a packet summary. Multi-token, case-insensitive, AND semantics.
-    Protocol keywords (http, tls, dns…) are matched *exactly* against the
-    packet's protocol set — so 'http' matches HTTP but not HTTPS, and 'tls'
-    finds port-443 traffic. Anything else is a substring match over the
-    addresses / info text.
+    Search a packet summary with a small, Wireshark-style filter language.
+
+    Tokens are ANDed by default; ``and`` / ``or`` / ``not`` / ``!`` are
+    case-insensitive operators (``http or dns``, ``tcp and 443``, ``not arp``),
+    with OR-of-AND precedence.  Protocol keywords (http, tls, dns…) match the
+    packet's protocol set *exactly* — so 'http' matches HTTP but not HTTPS and
+    'tls' finds port-443 traffic.  A "quoted phrase" (straight or curly quotes)
+    is a literal substring over the addresses / info text, even if it contains
+    spaces or looks like a keyword.
     """
     if not q or not q.strip():
+        return True
+    groups = _parse_query(q[:_MAX_QUERY_CHARS])
+    if not groups:                         # query was only operators / blanks
         return True
     protos = set(summary.get("protocols") or [])
     hay = " ".join(str(summary.get(k, "")) for k in
                    ("src", "dst", "proto", "service", "info")).lower()
-    for tok in q[:_MAX_QUERY_CHARS].lower().split()[:_MAX_QUERY_TOKENS]:
-        if tok in _PROTO_KEYWORDS:
-            want = _TLS_GROUP if tok in _TLS_GROUP else {tok}
-            if not (want & protos):
-                return False
-        elif tok not in hay:
-            return False
-    return True
+
+    def _ok(low, quoted, neg):
+        if not quoted and low in _PROTO_KEYWORDS:
+            want = _TLS_GROUP if low in _TLS_GROUP else {low}
+            res = bool(want & protos)
+        else:
+            res = low in hay
+        return (not res) if neg else res
+
+    # A packet matches when ANY OR-group has ALL its AND-terms satisfied.
+    return any(all(_ok(*term) for term in group) for group in groups)
