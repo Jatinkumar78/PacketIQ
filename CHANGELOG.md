@@ -3,6 +3,93 @@
 All notable changes to PacketIQ are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.0.0] — 2026-12-09
+
+A major feature release. The detector set grew from the **18** event types of 1.1.0 to
+**34**, and most of the new ones read the traffic a Windows domain produces under attack:
+Kerberos, NTLM, LDAP, SMB, DCERPC and WinRM. 1.1.0 changed no detection logic, so this is
+the first real expansion of what PacketIQ catches since 1.0.0. The Python floor stays at
+3.11+, and `analyze`, `report` and the web app run the same way as before; the major
+version marks how much more the tool sees, and how you drive it is unchanged.
+
+### Added — Windows and Active Directory attack detection
+
+A suite of detectors now covers the protocols an intruder touches once inside a domain:
+
+- **Kerberos** — user enumeration, password brute force, AS-REP roasting and Kerberoasting,
+  and ticket/encryption anomalies (`KERBEROS_USER_ENUM`, `KERBEROS_BRUTE_FORCE`,
+  `KERBEROS_ROASTING`, `KERBEROS_ANOMALY`).
+- **NTLM** — authentication exchanges that point to relay or downgrade, with the accounts
+  and hosts named (`NTLM_AUTHENTICATION`).
+- **LDAP** — bulk directory enumeration of the kind directory-mapping tools produce
+  (`LDAP_ENUMERATION`).
+- **SMB** — lateral movement and sensitive file access (`SMB_LATERAL_MOVEMENT`,
+  `SMB_FILE_ACCESS`).
+- **DCERPC** — suspect interface binds and reconnaissance over the RPC services used for
+  remote control (`DCERPC_SUSPECT_BIND`, `DCERPC_RECON`).
+- **WinRM** — remote command execution over WS-Management, with the commands and opened
+  ports extracted where the session is readable (`WINRM_EXECUTION`).
+
+### Added — credential and session recovery, offline
+
+PacketIQ now recovers secrets straight from the capture, with no live service and no network:
+
+- **AS-REP hash cracking** against a supplied wordlist, turning a captured roastable response
+  into the plaintext password where that password is weak.
+- **WinRM session decryption**, recovering the executed commands and their output from an
+  encrypted WS-Management session once the key material is present in the capture.
+- **Cleartext session recovery** for FTP and interactive shells, reconstructing the commands
+  a plaintext session carried (`EXTRACTED_SECRET`, `CREDENTIAL_EXPOSURE`).
+
+### Added — more C2, payload and protocol coverage
+
+- **NetSupport RAT** command-and-control traffic (`RAT_C2`), a remote-access tool common in
+  commodity intrusions.
+- **Reverse shells** and **encoded payloads**, including multi-layer and XOR-wrapped command
+  streams (`REVERSE_SHELL`, `ENCODED_PAYLOAD`).
+- **Suspicious file transfers** tracked and reported end to end, with the files named and sized
+  (`SUSPICIOUS_FILE_TRANSFER`).
+- **HTTP deep inspection** reads request and response bodies for the attack and exfiltration
+  patterns the header-level checks miss.
+- **JA3 client fingerprinting and TLS certificate inspection** flag anomalous TLS clients and
+  certificates (`JA3_ANOMALY`, `TLS_ANOMALY`).
+- **SAMR responses** are parsed for the full user names behind the account identifiers, so a
+  report reads "Jane Doe" rather than a bare RID.
+- **Domain resolution** turns the external IP addresses in a report into the names they resolve
+  to, so an analyst sees where traffic went without a side lookup.
+
+### Added — copilot and install
+
+- The copilot now **synthesizes credential-exposure findings**, pulling the recovered and
+  exposed secrets across a capture into one account of what an attacker could have taken.
+- An **offline install bundle** ships the full dependency closure as wheels for Linux, Windows
+  and macOS (arm64), with `install_offline.sh` / `.ps1`, so a disconnected or air-gapped
+  machine installs the whole tool in one command. The online install (`./quickstart.sh`, or
+  `pip install .`) is unchanged and still the default; the offline path is an addition, not a
+  replacement.
+
+**State of the release, as measured on 2026-12-09** (macOS 27.2.1 arm64, CPython 3.12.13)
+rather than asserted:
+
+| | |
+|---|---|
+| Tests | **2,615 passing**, **100.00%** line coverage of **14,546** statements |
+| Coverage gate | 100% floor enforced in CI on **Python 3.11 and 3.12** |
+| Platforms | Linux, macOS and Windows each run the suite in CI |
+| Lint / types | `ruff` clean at `py311` · `mypy` clean across **105** source files |
+| Static security | `bandit` at its strictest setting: **no issues at any severity** over **24,770** lines |
+| Dependencies | **zero** known advisories against any PacketIQ dependency; the declared floors are unchanged from 1.1.0, and CI re-runs the blocking runtime audit on every push |
+| Supported interpreters | **3.11, 3.12** |
+| Detection | **34** event types across **21** detector modules; synthetic suite **100%** recall · **100%** precision, gated on every push |
+| Throughput | **~2,850 packets/s** on the 20,000-packet demo (a point measurement; the box was under load, and 2.0.0 runs nearly twice as many detectors per packet as 1.1.0) |
+
+The real-world CTU-13 figures (100% recall, 90.0% precision, 94.7% F1) are the full
+12-capture measurement carried forward from 1.0.0. Re-running the nine captures present in
+this checkout reproduced the 1.0.0 per-capture outcomes exactly: 100% recall, and the same
+single label-artifact false positive (two genuine inbound scans in a capture labelled benign),
+so the new detectors raised no fresh false alarms on the benign traffic. The three largest
+captures are gitignored and were not re-fetched for this release.
+
 ## [1.1.0] — 2026-11-15
 
 A dependency and supportability release. Every declared dependency now sits on a

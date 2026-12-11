@@ -1,4 +1,4 @@
-bandit — PacketIQ first-party code (packetiq/) — 2026-08-11
+bandit — PacketIQ first-party code (packetiq/) — 2026-12-09
 
 Command (identical to the blocking CI step in .github/workflows/ci.yml):
 
@@ -9,15 +9,15 @@ and confidence floors are both set to "low", i.e. nothing is filtered out — th
 is the strictest setting bandit offers, not the default medium/medium.
 
 ---------------------------------------------------------------------
-Run started:2026-08-11 18:43:45.080458+00:00
+Run started:2026-12-09 15:09:15.580751+00:00
 
 Test results:
 	No issues identified.
 
 Code scanned:
-	Total lines of code: 16864
+	Total lines of code: 24770
 	Total lines skipped (#nosec): 0
-	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 14
+	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 16
 
 Run metrics:
 	Total issues (by severity):
@@ -35,14 +35,14 @@ Files skipped (0):
 Exit status: 0
 ---------------------------------------------------------------------
 
-On the 14 suppressions
+On the 16 suppressions
 ----------------------
-"Skipped due to specifically being disabled" counts lines carrying a targeted
-`# nosec BXXX` with a written justification. They are targeted by rule ID, never
-a blanket `# nosec`, and "Total lines skipped (#nosec): 0" above confirms no line
-is exempted from scanning wholesale. They sit on 12 lines (two lines carry two
-rule IDs each, hence 14), and each is a case where the pattern bandit flags is
-the correct code:
+"Skipped due to specifically being disabled" counts the targeted `# nosec BXXX`
+annotations, each carrying a written justification. They are targeted by rule ID,
+never a blanket `# nosec`, and "Total lines skipped (#nosec): 0" above confirms no
+line is exempted from scanning wholesale. They sit on 14 lines (two lines carry two
+rule IDs each, hence 16), and each is a case where the pattern bandit flags is the
+correct code:
 
   - B404 ×2, B603 ×4, B607 ×2 (subprocess) — net_interfaces.py and
     capture_setup.py. Every call is list-form with a fixed argv and no shell;
@@ -52,9 +52,12 @@ the correct code:
     export/pcap_slicer.py, detection/yara_scan.py. Each skips one malformed
     item (an unreadable capture, a bad feed line, a corrupt packet, a broken YARA
     rule) and carries on with the rest, which is the intended behaviour.
-  - B104 ×2 (hardcoded bind-all address) — utils/helpers.py and
-    net_interfaces.py. Both are the literal "0.0.0.0" used as a sentinel to
+  - B104 ×3 (hardcoded bind-all address) — utils/helpers.py, net_interfaces.py and
+    detection/host_names.py. Each is the literal "0.0.0.0" used as a sentinel to
     compare against and filter out, never as a bind target.
+  - B105 ×1 (hardcoded password string) — detection/models.py. It is the name of
+    the EXTRACTED_SECRET event-type enum member, a label for a finding, not a
+    credential value.
 
 Because the scan is clean at every severity, the CI step is blocking: a new
 finding is a genuine regression rather than pre-existing debt, and it fails the
@@ -63,9 +66,10 @@ build instead of scrolling past in a green log.
 Previous state
 --------------
 An earlier scan of this same command reported 53 Low-severity findings, all at
-High confidence; the sample recorded in the previous version of this file was a
+High confidence; the sample recorded in the first version of this file was a
 B110 try/except/pass in capture_setup.py. Those were worked through one at a
 time — real ones fixed in code, correct-by-design ones annotated with the
 targeted `# nosec BXXX` justifications above — which is why the count is now 0
-rather than merely suppressed. Total lines of code grew from 15,718 to 16,864
-over the same period, so the drop is not an artifact of code being deleted.
+rather than merely suppressed. Total lines of code grew from 15,718 through
+16,864 (the 1.0.0 and 1.1.0 state) to 24,770 as the 2.0.0 detector suite landed,
+so the clean result is not an artifact of code being deleted.

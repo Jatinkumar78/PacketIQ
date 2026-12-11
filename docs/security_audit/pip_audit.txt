@@ -1,5 +1,8 @@
 pip-audit — PacketIQ dependency audit log (append-only; newest block last)
 Latest verification: 2026-11-15 (two blocks; the last one raised the Python floor).
+Carried forward to 2.0.0 (2026-12-09): no declared dependency moved since 1.1.0, so
+this audit still describes the shipped closure, and CI re-runs the blocking runtime
+audit on every push.
 
 ---------------------------------------------------------------------
 pip-audit — PacketIQ reference venv (Python 3.12.13) — 2026-07-15

@@ -17,7 +17,7 @@
 [![Coverage](https://img.shields.io/badge/coverage-100%25-22c55e?style=for-the-badge&logo=pytest&logoColor=white)](#-testing--quality)
 [![Ruff](https://img.shields.io/badge/lint-ruff%20clean-000000?style=for-the-badge&logo=ruff&logoColor=white)](https://github.com/Jatinkumar78/PacketIQ/blob/main/.github/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/Jatinkumar78/PacketIQ?style=for-the-badge&color=8b5cf6)](https://github.com/Jatinkumar78/PacketIQ/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.1.0-60a5fa?style=for-the-badge)](https://github.com/Jatinkumar78/PacketIQ/blob/main/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.0.0-60a5fa?style=for-the-badge)](https://github.com/Jatinkumar78/PacketIQ/blob/main/CHANGELOG.md)
 
 [![Detections](https://img.shields.io/badge/detections-34%20types-dc2626?style=for-the-badge&logo=shield&logoColor=white)](#-detection-capabilities)
 [![MITRE ATT&CK](https://img.shields.io/badge/MITRE-ATT%26CK%20mapped-eab308?style=for-the-badge&logo=target&logoColor=white)](https://attack.mitre.org/)
@@ -752,7 +752,7 @@ APA and BibTeX directly.
   author  = {Kumar, Jatin},
   title   = {{PacketIQ: an offline-first network forensics and SOC triage
               platform with deterministic output grounding}},
-  version = {1.1.0},
+  version = {2.0.0},
   year    = {2026},
   license = {MIT},
   url     = {https://github.com/Jatinkumar78/PacketIQ}
@@ -799,6 +799,6 @@ MIT © 2025 Jatin Kumar — see [`LICENSE`](LICENSE).
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:3b82f6,100:0b0f1a&height=100&section=footer&animation=fadeIn" width="100%" alt="Footer"/>
 
-<sub>Made with ❤️ and a lot of PCAP files · PacketIQ v1.1.0, released 2026-11-15 · <a href="CHANGELOG.md">Release notes</a> · MIT License</sub>
+<sub>Made with ❤️ and a lot of PCAP files · PacketIQ v2.0.0, released 2026-12-09 · <a href="CHANGELOG.md">Release notes</a> · MIT License</sub>
 
 </div>
