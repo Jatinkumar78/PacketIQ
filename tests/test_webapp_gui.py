@@ -209,6 +209,43 @@ def test_packet_plot_endpoint(client, tmp_path):
     assert client.get("/api/packets/nope/plot").status_code == 410
 
 
+def test_packet_stream_endpoint(client, tmp_path):
+    """Follow Stream reassembles a TCP conversation's payload, both directions."""
+    from scapy.all import Raw
+    a, b = "10.0.0.5", "93.184.216.34"
+    pkts = [
+        Ether() / IP(src=a, dst=b) / TCP(sport=51000, dport=80, flags="S", seq=1000),
+        Ether() / IP(src=b, dst=a) / TCP(sport=80, dport=51000, flags="SA", seq=5000, ack=1001),
+        Ether() / IP(src=a, dst=b) / TCP(sport=51000, dport=80, flags="A", seq=1001, ack=5001),
+        Ether() / IP(src=a, dst=b) / TCP(sport=51000, dport=80, flags="PA", seq=1001, ack=5001)
+        / Raw(load=b"GET /secret.txt HTTP/1.0\r\nHost: x\r\n\r\n"),
+        Ether() / IP(src=b, dst=a) / TCP(sport=80, dport=51000, flags="PA", seq=5001, ack=1037)
+        / Raw(load=b"HTTP/1.0 200 OK\r\n\r\nTOP-SECRET-PAYLOAD"),
+    ]
+    for i, p in enumerate(pkts):
+        p.time = 1700000000.0 + i
+    path = tmp_path / "stream.pcap"
+    wrpcap(str(path), pkts)
+    job = _analyze(client, path, "stream.pcap")
+
+    s = client.get(f"/api/packets/{job}/stream", params={"index": 3}).json()
+    assert s["proto"] == "TCP"
+    assert s["client"] == f"{a}:51000"
+    assert s["server"] == f"{b}:80"
+    assert s["c2s_bytes"] > 0 and s["s2c_bytes"] > 0
+    assert s["packets"] == 2                                 # two payload-bearing segments
+    joined = "".join(c["text"] for c in s["chunks"])
+    assert "GET /secret.txt" in joined
+    assert "TOP-SECRET-PAYLOAD" in joined
+    assert {c["dir"] for c in s["chunks"]} == {"c2s", "s2c"}
+
+    # any member index reassembles the same stream (here the SYN at index 0)
+    assert client.get(f"/api/packets/{job}/stream", params={"index": 0}).json()["server"] == f"{b}:80"
+    # an absent/non-stream index → 404 ; an absent job → 410
+    assert client.get(f"/api/packets/{job}/stream", params={"index": 9999}).status_code == 404
+    assert client.get("/api/packets/nope/stream", params={"index": 0}).status_code == 410
+
+
 def test_packet_explain_guard(client, tmp_path, monkeypatch):
     job = _analyze(client, _bf_pcap(tmp_path), "bf.pcap")
     monkeypatch.chdir(tmp_path)   # no .env here → AI treated as unconfigured

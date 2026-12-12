@@ -3284,6 +3284,22 @@ def create_app() -> FastAPI:
         data = await loop.run_in_executor(None, _collect)
         return {"job_id": job_id, **data}
 
+    @app.get("/api/packets/{job_id}/stream")
+    async def packet_stream(job_id: str, index: int):
+        """Follow Stream — reassemble the TCP/UDP conversation that the packet at
+        ``index`` belongs to, as an alternating client/server dialogue. The pure
+        `inspect.follow_stream` does the reassembly, so this stays thin."""
+        paths = _job_pcap_paths(job_id)
+        if not paths:
+            raise HTTPException(410, "The capture for this job is no longer available.")
+        from packetiq.inspect import follow_stream
+
+        loop = asyncio.get_event_loop()
+        view = await loop.run_in_executor(None, lambda: follow_stream(_iter_packets(paths), index))
+        if view is None:
+            raise HTTPException(404, "That packet is not part of a TCP or UDP stream.")
+        return {"job_id": job_id, **view}
+
     @app.get("/api/packets/{job_id}/{index}")
     async def packet_detail(job_id: str, index: int):
         paths = _job_pcap_paths(job_id)

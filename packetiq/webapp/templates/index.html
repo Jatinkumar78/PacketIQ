@@ -1584,11 +1584,68 @@ tbody tr:hover td{background:var(--surface2)}
             <span id="live-setup-status" style="font-size:12px;color:var(--text-sub);margin-left:8px"></span>
           </div>
         </div>
+
+        <!-- Live metrics strip — real-time counters while capturing -->
+        <div class="metrics-grid" id="live-metrics" style="margin-bottom:16px;display:none">
+          <div class="metric-card blue">
+            <div class="metric-label">Status</div>
+            <div class="metric-value" id="lm-status" style="font-size:17px;display:flex;align-items:center;gap:7px"><span class="status-dot" id="lm-dot" style="width:9px;height:9px;animation:dot-pulse 1.1s infinite"></span> LIVE</div>
+            <div class="metric-sub" id="lm-elapsed">0s elapsed</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">Packets</div>
+            <div class="metric-value" id="lm-packets">0</div>
+            <div class="metric-sub" id="lm-data">0 B captured</div>
+          </div>
+          <div class="metric-card green">
+            <div class="metric-label">Throughput</div>
+            <div class="metric-value" id="lm-rate">0<span style="font-size:13px;font-weight:600;color:var(--text-sub)"> pkt/s</span></div>
+            <div class="metric-sub" id="lm-bps">0 bit/s avg</div>
+          </div>
+          <div class="metric-card red">
+            <div class="metric-label">Findings</div>
+            <div class="metric-value" id="lm-findings">0</div>
+            <div class="metric-sub" id="lm-findings-sub">no detections yet</div>
+          </div>
+          <div class="metric-card orange">
+            <div class="metric-label">Top talker</div>
+            <div class="metric-value" id="lm-talker" style="font-size:14px">—</div>
+            <div class="metric-sub">most packets sent</div>
+          </div>
+          <div class="metric-card yellow">
+            <div class="metric-label">Protocols</div>
+            <div class="metric-value" id="lm-protos" style="font-size:14px">—</div>
+            <div class="metric-sub">distinct seen</div>
+          </div>
+        </div>
+
+        <!-- Live throughput sparkline + traffic composition -->
+        <div class="grid-2" id="live-insights" style="margin-bottom:16px;display:none">
+          <div class="card">
+            <div class="card-header"><div class="card-title">Live throughput</div><span class="result-count" id="lm-spark-peak">peak 0 pkt/s</span></div>
+            <div id="lm-spark" style="height:90px;margin-top:6px"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><div class="card-title">Traffic composition</div><span class="result-count">this session</span></div>
+            <div id="lm-protomix" style="display:flex;height:16px;border-radius:5px;overflow:hidden;margin:10px 0 8px;background:var(--border)"></div>
+            <div id="lm-protomix-legend" style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;color:var(--text-sub);margin-bottom:14px"></div>
+            <div class="card-title" style="margin-bottom:8px">Top talkers</div>
+            <div id="lm-talkers" style="font-size:12px"><span style="color:var(--text-sub)">—</span></div>
+          </div>
+        </div>
+
         <div class="grid-2">
           <div class="card">
-            <div class="card-header">
+            <div class="card-header" style="flex-wrap:wrap;gap:6px">
               <div class="card-title">Live Findings</div>
-              <span class="result-count" id="live-count">0 findings</span>
+              <select id="live-sevfilter" onchange="applyLiveSevFilter()" class="filter-input" style="width:auto;padding:4px 8px;font-size:11px;margin-left:auto">
+                <option value="">All severities</option>
+                <option value="CRITICAL">Critical</option>
+                <option value="HIGH">High</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="LOW">Low</option>
+              </select>
+              <span class="result-count" id="live-count" style="margin-left:0">0 findings</span>
             </div>
             <div class="tbl-wrap">
               <table>
@@ -1598,9 +1655,11 @@ tbody tr:hover td{background:var(--surface2)}
             </div>
           </div>
           <div class="card">
-            <div class="card-header">
-              <div class="card-title">All Packets (live)</div>
-              <span class="result-count" id="live-pk-count">0 packets</span>
+            <div class="card-header" style="flex-wrap:wrap;gap:6px">
+              <div class="card-title">Live packets</div>
+              <input id="live-pk-filter" oninput="applyLivePkFilter()" placeholder="filter host / proto…" class="filter-input" style="width:150px;padding:4px 8px;font-size:11px;margin-left:auto">
+              <button id="live-pk-pause" onclick="toggleLivePause()" class="btn btn-ghost btn-sm" title="Freeze the stream (capture keeps running in the background)" style="padding:4px 10px">⏸ Pause</button>
+              <span class="result-count" id="live-pk-count" style="margin-left:0">0 packets</span>
             </div>
             <div class="tbl-wrap" style="max-height:520px;overflow-y:auto">
               <table>
@@ -1670,6 +1729,7 @@ tbody tr:hover td{background:var(--surface2)}
     <div id="pkt-summary" style="font-size:12px;color:var(--text-sub);margin-bottom:10px;word-break:break-word"></div>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
       <button class="btn btn-primary btn-sm" id="pkt-explain-btn" onclick="explainPacket()">Explain with AI</button>
+      <button class="btn btn-secondary btn-sm" id="pkt-stream-btn" onclick="followStream()" title="Reassemble the full TCP/UDP conversation this packet belongs to (Wireshark-style Follow Stream)">⇄ Follow stream</button>
       <button class="btn btn-secondary btn-sm" id="pkt-mark-btn" onclick="toggleMarkCurrent()">☆ Mark</button>
     </div>
     <textarea id="pkt-note" placeholder="Investigation note for this packet (saved in this browser, per capture)…" oninput="saveCurrentNote()" style="display:none;width:100%;min-height:52px;background:var(--card,#111827);border:1px solid var(--border,#1e293b);border-radius:8px;padding:8px;font-size:12px;color:var(--text,#e5edf5);margin-bottom:12px;resize:vertical;font-family:inherit"></textarea>
@@ -1678,6 +1738,37 @@ tbody tr:hover td{background:var(--surface2)}
     <div id="pkt-layers"></div>
     <div class="card-title" style="margin:14px 0 6px">Bytes (hex)</div>
     <pre id="pkt-hex" style="background:#0a0e17;border:1px solid var(--border,#1e293b);border-radius:8px;padding:12px;font-size:11px;line-height:1.5;overflow-x:auto;color:#9fb3c8"></pre>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════
+     FOLLOW STREAM MODAL
+══════════════════════════════════════════════ -->
+<div id="stream-overlay" onclick="if(event.target===this)closeStream()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:250;align-items:center;justify-content:center">
+  <div style="background:var(--bg,#0b0f1a);border:1px solid var(--border,#1e293b);border-radius:12px;width:min(900px,95vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.5)">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:16px 18px 10px">
+      <div>
+        <div class="sec-title" id="stream-title">Follow stream</div>
+        <div id="stream-sub" style="font-size:12px;color:var(--text-sub);margin-top:3px"></div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeStream()">✕ Close</button>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 18px 12px;border-bottom:1px solid var(--border,#1e293b)">
+      <select class="filter-input" id="stream-dir" onchange="renderStream()" style="width:auto;padding:6px 10px;font-size:12px">
+        <option value="both">Both directions</option>
+        <option value="c2s">Client → Server</option>
+        <option value="s2c">Server → Client</option>
+      </select>
+      <div style="display:inline-flex;border:1px solid var(--border,#1e293b);border-radius:8px;overflow:hidden">
+        <button class="btn btn-ghost btn-sm" id="stream-view-ascii" onclick="setStreamView('ascii')" style="border-radius:0;border:none">ASCII</button>
+        <button class="btn btn-ghost btn-sm" id="stream-view-hex" onclick="setStreamView('hex')" style="border-radius:0;border:none">Hex</button>
+      </div>
+      <span style="flex:1"></span>
+      <span style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-sub)"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#ef5a8f"></span>client</span>
+      <span style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-sub)"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#3b82f6"></span>server</span>
+      <button class="btn btn-secondary btn-sm" id="stream-dl" onclick="downloadStream()" title="Download the reassembled conversation as a text file">⤓ Save</button>
+    </div>
+    <pre id="stream-body" style="margin:0;padding:14px 18px;overflow:auto;font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;flex:1"></pre>
   </div>
 </div>
 
@@ -3334,6 +3425,74 @@ function exportMarks(){
   a.download='packetiq_marked_packets.json'; document.body.appendChild(a); a.click();
   a.remove(); URL.revokeObjectURL(a.href);
 }
+
+/* ── Follow Stream (Wireshark-style conversation reassembly) ── */
+let streamData=null, streamView='ascii';
+function b64ToBytes(b64){ const bin=atob(b64||''); const a=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) a[i]=bin.charCodeAt(i); return a; }
+function hexDump(bytes){
+  let out='';
+  for(let i=0;i<bytes.length;i+=16){
+    const slice=bytes.slice(i,i+16);
+    const hex=Array.from(slice).map(b=>b.toString(16).padStart(2,'0')).join(' ').padEnd(47,' ');
+    const asc=Array.from(slice).map(b=>(b>=32&&b<127)?String.fromCharCode(b):'.').join('');
+    out+=i.toString(16).padStart(8,'0')+'  '+hex+'  '+asc+'\n';
+  }
+  return out;
+}
+async function followStream(){
+  if(pkCurrent==null||!jobId) return;
+  const btn=document.getElementById('pkt-stream-btn'), old=btn.textContent;
+  btn.textContent='Loading…'; btn.disabled=true;
+  try{
+    const r=await fetch(`/api/packets/${jobId}/stream?index=${pkCurrent}`);
+    if(!r.ok){ alert(r.status===404?'This packet is not part of a TCP or UDP stream (e.g. ARP, ICMP, or a bare handshake with no payload).':'Could not load the stream.'); return; }
+    streamData=await r.json();
+    document.getElementById('stream-title').textContent=`Follow ${streamData.proto} stream`;
+    const cap=streamData.truncated?' · capped at 64 KB/direction':'';
+    document.getElementById('stream-sub').innerHTML=
+      `${esc(streamData.client)} &nbsp;⇄&nbsp; ${esc(streamData.server)} &nbsp;·&nbsp; ${streamData.packets} payload packet${streamData.packets===1?'':'s'} &nbsp;·&nbsp; `+
+      `<span style="color:#ef5a8f">client ${streamData.c2s_bytes.toLocaleString()} B</span> &nbsp; <span style="color:#3b82f6">server ${streamData.s2c_bytes.toLocaleString()} B</span>${cap}`;
+    document.getElementById('stream-dir').value='both';
+    setStreamView('ascii');
+    document.getElementById('stream-overlay').style.display='flex';
+  } finally { btn.textContent=old; btn.disabled=false; }
+}
+function closeStream(){ document.getElementById('stream-overlay').style.display='none'; }
+function setStreamView(v){
+  streamView=v;
+  for(const k of ['ascii','hex']){
+    const el=document.getElementById('stream-view-'+k), on=(k===v);
+    el.style.background=on?'var(--accent,#3b82f6)':'transparent';
+    el.style.color=on?'#fff':'';
+  }
+  renderStream();
+}
+function renderStream(){
+  if(!streamData) return;
+  const dir=document.getElementById('stream-dir').value;
+  const body=document.getElementById('stream-body');
+  const chunks=(streamData.chunks||[]).filter(c=>dir==='both'||c.dir===dir);
+  if(!chunks.length){ body.innerHTML='<span style="color:var(--text-sub)">No payload in this direction — the conversation is handshake / ACK-only.</span>'; return; }
+  body.innerHTML=chunks.map(c=>{
+    const color=c.dir==='c2s'?'#ef5a8f':'#3b82f6';
+    const txt=streamView==='hex'?esc(hexDump(b64ToBytes(c.b64))):esc(c.text||'');
+    return `<span style="color:${color}">${txt}</span>`;
+  }).join('');
+}
+function downloadStream(){
+  if(!streamData) return;
+  const dir=document.getElementById('stream-dir').value;
+  const lines=(streamData.chunks||[]).filter(c=>dir==='both'||c.dir===dir)
+    .map(c=>(c.dir==='c2s'?'→ [client]':'← [server]')+'\n'+(c.text||'')).join('\n');
+  const header=`PacketIQ — Follow ${streamData.proto} stream\n`+
+               `${streamData.client}  <->  ${streamData.server}\n`+
+               `${streamData.packets} payload packets · client ${streamData.c2s_bytes} B · server ${streamData.s2c_bytes} B`+
+               (streamData.truncated?' · (truncated)':'')+'\n'+'='.repeat(64)+'\n';
+  const blob=new Blob([header+lines],{type:'text/plain'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='packetiq_stream.txt'; document.body.appendChild(a); a.click();
+  a.remove(); URL.revokeObjectURL(a.href);
+}
 async function _fetchPackets(append){
   try{
     const r = await fetch('/api/packets/'+jobId+'?offset='+pkOffset+'&limit=200&q='+encodeURIComponent(pkQuery));
@@ -3808,6 +3967,100 @@ async function loadHistory(){
 let liveSid = null, livePoll = null, liveSince = 0, livePkSince = 0, lastLiveSid = null;
 const SEV_ORDER = {CRITICAL:0,HIGH:1,MEDIUM:2,LOW:3};
 
+/* ── Live Monitor dashboard — real-time stats derived from the packet stream ── */
+let liveStats=null, livePaused=false, liveSevFilter='', livePkFilter='';
+const LM_PROTO_COLORS={TCP:'#3b82f6',UDP:'#10b981',DNS:'#f59e0b',TLS:'#8b5cf6',HTTPS:'#8b5cf6',HTTP:'#06b6d4',ICMP:'#ef4444',ARP:'#64748b',SSH:'#ec4899'};
+function _lmColor(p,i){ return LM_PROTO_COLORS[p] || ['#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#64748b'][i%8]; }
+function _fmtBytes(n){ n=n||0; if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(1)+' KB'; if(n<1073741824) return (n/1048576).toFixed(1)+' MB'; return (n/1073741824).toFixed(2)+' GB'; }
+function _fmtBits(b){ b=b||0; if(b<1000) return Math.round(b)+' bit/s'; if(b<1e6) return (b/1e3).toFixed(1)+' kbit/s'; if(b<1e9) return (b/1e6).toFixed(1)+' Mbit/s'; return (b/1e9).toFixed(2)+' Gbit/s'; }
+function liveStatsReset(){
+  liveStats={startMs:Date.now(), bytes:0, proto:{}, talker:{}, rate:[], lastTotal:0, lastMs:Date.now(), peak:0, lastRate:0};
+  livePaused=false; liveSevFilter=''; livePkFilter='';
+  const pf=document.getElementById('live-pk-filter'); if(pf) pf.value='';
+  const sf=document.getElementById('live-sevfilter'); if(sf) sf.value='';
+  const pb=document.getElementById('live-pk-pause'); if(pb){ pb.innerHTML='⏸ Pause'; pb.classList.remove('btn-primary'); }
+  document.getElementById('live-metrics').style.display='grid';
+  document.getElementById('live-insights').style.display='grid';
+  const dot=document.getElementById('lm-dot'); if(dot){ dot.style.animation='dot-pulse 1.1s infinite'; dot.style.background='var(--success)'; dot.style.boxShadow='0 0 6px var(--success)'; }
+  const st=document.getElementById('lm-status'); if(st && st.lastChild) st.lastChild.textContent=' LIVE';
+  renderLiveDash({packets:0,total:0,uptime:0});
+}
+function liveStatsStopped(){
+  const dot=document.getElementById('lm-dot'); if(dot){ dot.style.animation='none'; dot.style.background='var(--text-sub)'; dot.style.boxShadow='none'; }
+  const st=document.getElementById('lm-status'); if(st && st.lastChild) st.lastChild.textContent=' STOPPED';
+}
+function liveAccumulate(packets){
+  if(!liveStats) return;
+  for(const p of (packets||[])){
+    liveStats.bytes += (p.length||0);
+    const pr=(p.proto||'?'); liveStats.proto[pr]=(liveStats.proto[pr]||0)+1;
+    const src=(p.src||'').split(':')[0]; if(src) liveStats.talker[src]=(liveStats.talker[src]||0)+1;
+  }
+}
+function renderLiveDash(j){
+  if(!liveStats) return;
+  const nowMs=Date.now(), total=j.packets||0, dt=(nowMs-liveStats.lastMs)/1000;
+  // Only recompute the rate on a real poll interval (~2s); a tiny dt (the first
+  // tick right after reset) would otherwise divide by ~0 and spike the graph.
+  if(dt>=1.0){
+    const rate=Math.max(0,(total-liveStats.lastTotal)/dt);
+    liveStats.lastMs=nowMs; liveStats.lastTotal=total; liveStats.lastRate=rate;
+    liveStats.rate.push(rate); if(liveStats.rate.length>60) liveStats.rate.shift();
+    liveStats.peak=Math.max(liveStats.peak, rate);
+  }
+  const rate=liveStats.lastRate||0;
+  const elapsed=Math.max(1,(nowMs-liveStats.startMs)/1000);
+  document.getElementById('lm-packets').textContent=total.toLocaleString();
+  document.getElementById('lm-data').textContent=_fmtBytes(liveStats.bytes)+' captured';
+  document.getElementById('lm-rate').innerHTML=Math.round(rate)+'<span style="font-size:13px;font-weight:600;color:var(--text-sub)"> pkt/s</span>';
+  document.getElementById('lm-bps').textContent=_fmtBits(liveStats.bytes*8/elapsed)+' avg';
+  document.getElementById('lm-findings').textContent=(j.total||0);
+  document.getElementById('lm-findings-sub').textContent=(j.total? 'above threshold':'no detections yet');
+  document.getElementById('lm-elapsed').textContent=(j.uptime||0)+'s elapsed';
+  const talkers=Object.entries(liveStats.talker).sort((a,b)=>b[1]-a[1]);
+  document.getElementById('lm-talker').textContent=talkers.length?talkers[0][0]:'—';
+  document.getElementById('lm-protos').textContent=Object.keys(liveStats.proto).length||'—';
+  renderLiveSpark(); renderLiveComposition(talkers);
+}
+function renderLiveSpark(){
+  const el=document.getElementById('lm-spark'); if(!el||!liveStats) return;
+  const d=liveStats.rate, W=Math.max(120,el.clientWidth||600), H=84;
+  document.getElementById('lm-spark-peak').textContent='peak '+Math.round(liveStats.peak)+' pkt/s';
+  if(!d.length){ el.innerHTML=''; return; }
+  const max=Math.max(1,...d), step=W/Math.max(1,d.length-1);
+  const pts=d.map((v,i)=>`${(i*step).toFixed(1)},${(H-(v/max)*(H-10)-5).toFixed(1)}`).join(' ');
+  el.innerHTML=`<svg width="100%" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`+
+    `<polygon points="0,${H} ${pts} ${W},${H}" fill="rgba(16,185,129,.12)"/>`+
+    `<polyline points="${pts}" fill="none" stroke="#10b981" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function renderLiveComposition(talkers){
+  if(!liveStats) return;
+  const entries=Object.entries(liveStats.proto).sort((a,b)=>b[1]-a[1]);
+  const tot=entries.reduce((s,[,n])=>s+n,0)||1;
+  document.getElementById('lm-protomix').innerHTML=entries.map(([p,n],i)=>`<div title="${esc(p)} ${(100*n/tot).toFixed(1)}%" style="width:${(100*n/tot)}%;background:${_lmColor(p,i)}"></div>`).join('');
+  document.getElementById('lm-protomix-legend').innerHTML=entries.slice(0,8).map(([p,n],i)=>`<span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${_lmColor(p,i)};margin-right:4px"></span>${esc(p)} ${Math.round(100*n/tot)}%</span>`).join('');
+  const top=(talkers||Object.entries(liveStats.talker).sort((a,b)=>b[1]-a[1])).slice(0,5);
+  const tmax=top.length?top[0][1]:1;
+  document.getElementById('lm-talkers').innerHTML=top.map(([ip,n])=>
+    `<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">`+
+    `<span class="ip-text mono" style="width:132px;flex-shrink:0;font-size:11px;overflow:hidden;text-overflow:ellipsis">${esc(ip)}</span>`+
+    `<span style="flex:1;height:7px;background:var(--border);border-radius:4px;overflow:hidden"><span style="display:block;height:100%;width:${(100*n/tmax)}%;background:#3b82f6"></span></span>`+
+    `<span class="mono" style="color:var(--text-sub);font-size:11px">${n.toLocaleString()}</span></div>`).join('') || '<span style="color:var(--text-sub)">—</span>';
+}
+function applyLiveSevFilter(){
+  liveSevFilter=document.getElementById('live-sevfilter').value;
+  document.querySelectorAll('#live-tbody tr').forEach(tr=>{ const b=tr.querySelector('.badge'); const sev=b?b.textContent.trim().toUpperCase():''; tr.style.display=(!liveSevFilter||sev===liveSevFilter)?'':'none'; });
+}
+function applyLivePkFilter(){
+  livePkFilter=(document.getElementById('live-pk-filter').value||'').toLowerCase().trim();
+  document.querySelectorAll('#live-pk-tbody tr').forEach(tr=>{ tr.style.display=(!livePkFilter||tr.innerText.toLowerCase().includes(livePkFilter))?'':'none'; });
+}
+function toggleLivePause(){
+  livePaused=!livePaused;
+  const b=document.getElementById('live-pk-pause');
+  b.innerHTML=livePaused?'▶ Resume':'⏸ Pause'; b.classList.toggle('btn-primary',livePaused);
+}
+
 function openLive(){
   document.getElementById('upload-screen').style.display='none';
   document.getElementById('progress-overlay').style.display='none';
@@ -3937,6 +4190,7 @@ async function startLive(){
     document.getElementById('live-dl').style.display='inline-flex';
     document.getElementById('live-iface').disabled=true; document.getElementById('live-threshold').disabled=true;
     document.getElementById('nb-live').style.display='inline-block';
+    liveStatsReset();
     livePoll = setInterval(pollLive, 2000); pollLive();
   }catch(e){
     status.style.color='var(--critical)'; status.textContent='✗ '+e.message;
@@ -3960,18 +4214,23 @@ async function pollLive(){
       liveSince = j.total;
       document.getElementById('live-count').textContent = j.total+' findings';
       const nb=document.getElementById('nb-live'); nb.textContent=j.total; nb.style.display='inline-block';
+      if(liveSevFilter) applyLiveSevFilter();
     }
     // stream every packet
     const pj = await (await fetch('/api/live/'+liveSid+'/packets?since='+livePkSince)).json();
     if(pj.packets && pj.packets.length){
-      const tb=document.getElementById('live-pk-tbody');
-      if(livePkSince===0) tb.innerHTML='';
-      tb.insertAdjacentHTML('afterbegin', pj.packets.slice().reverse().map(livePkRow).join(''));
-      // cap rows in DOM
-      while(tb.children.length>600) tb.removeChild(tb.lastChild);
+      liveAccumulate(pj.packets);                 // stats accrue even while paused
+      if(!livePaused){
+        const tb=document.getElementById('live-pk-tbody');
+        if(livePkSince===0) tb.innerHTML='';
+        tb.insertAdjacentHTML('afterbegin', pj.packets.slice().reverse().map(livePkRow).join(''));
+        while(tb.children.length>600) tb.removeChild(tb.lastChild);   // cap rows in DOM
+        if(livePkFilter) applyLivePkFilter();
+      }
       livePkSince = (pj.last||0)+1;
       document.getElementById('live-pk-count').textContent = (pj.total||0).toLocaleString()+' packets';
     }
+    renderLiveDash(j);
   }catch(e){ /* keep polling */ }
 }
 function liveRow(e){
@@ -4008,14 +4267,14 @@ function _liveReset(){
 async function stopLive(){
   if(livePoll){ clearInterval(livePoll); livePoll=null; }
   if(liveSid){ try{ await fetch('/api/live/'+liveSid+'/stop',{method:'POST'}); }catch(e){} }
-  liveSid=null; _liveReset();
+  liveSid=null; _liveReset(); liveStatsStopped();
   const status=document.getElementById('live-status'); status.style.color='var(--text-sub)'; status.textContent='Stopped.';
 }
 
 async function stopAndAnalyze(){
   if(!liveSid) return;
   if(livePoll){ clearInterval(livePoll); livePoll=null; }
-  const sid=liveSid; liveSid=null;
+  const sid=liveSid; liveSid=null; liveStatsStopped();
   const status=document.getElementById('live-status');
   status.style.color='var(--text-sub)'; status.textContent='Stopping capture and building full report…';
   document.getElementById('live-analyze').disabled=true;

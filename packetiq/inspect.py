@@ -7,6 +7,7 @@ Used by the web "Packets" browser and the AI "explain this packet" feature.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import functools
 import math
@@ -788,3 +789,131 @@ def build_plot_data(rows: list) -> dict:
 
     return {"total": len(rows), "bucket_secs": round(bucket_secs, 3),
             "throughput": throughput, "size_hist": size_hist, "dns_qlen_hist": dns_qlen_hist}
+
+
+# ── Follow Stream (Wireshark-style conversation reassembly) ────────────────────
+_STREAM_MAX_BYTES = 64 * 1024   # cap per direction, so one response stays bounded
+
+
+def stream_endpoints(pkt):
+    """``(proto, (ip, port), (ip, port))`` for a TCP/UDP packet in source→dest
+    order, or ``None`` when the packet is not a TCP/UDP conversation over IP.
+    Keyed by the *transport* layer, so an HTTP or TLS segment is still recognised
+    as part of its TCP stream (unlike the application label from summarize())."""
+    from scapy.layers.inet import TCP, UDP
+    src, dst = _ips(pkt)
+    if not src or not dst:
+        return None
+    if pkt.haslayer(TCP):
+        t = pkt["TCP"]
+        return "TCP", (src, int(t.sport)), (dst, int(t.dport))
+    if pkt.haslayer(UDP):
+        u = pkt["UDP"]
+        return "UDP", (src, int(u.sport)), (dst, int(u.dport))
+    return None
+
+
+def _stream_key(a, b):
+    """Direction-independent conversation key: the two endpoints sorted, so both
+    halves of a flow collapse to one key."""
+    return tuple(sorted((a, b)))
+
+
+def _full_payload(pkt, proto: str) -> bytes:
+    with contextlib.suppress(Exception):
+        return bytes(pkt["TCP" if proto == "TCP" else "UDP"].payload)
+    return b""
+
+
+def _seq_of(pkt) -> int | None:
+    with contextlib.suppress(Exception):
+        return int(pkt["TCP"].seq)
+    return None
+
+
+def _printable(data: bytes) -> str:
+    """Bytes as text for the stream view: printable ASCII plus tab/CR/LF kept, any
+    other byte shown as '.', exactly as Wireshark's Follow-Stream ASCII mode does."""
+    return "".join(chr(b) if (32 <= b < 127 or b in (9, 10, 13)) else "." for b in data)
+
+
+def build_stream(segments: list, *, max_bytes: int = _STREAM_MAX_BYTES) -> dict:
+    """Assemble payload-bearing ``segments`` into an alternating client/server
+    dialogue.  Each segment is ``{"dir": "c2s"|"s2c", "seq": int|None,
+    "order": int, "data": bytes}``.  Exact TCP retransmissions (a ``(seq, len)``
+    already seen in that direction) are dropped, consecutive same-direction
+    payloads merge into one chunk, and each direction is capped at ``max_bytes``.
+    Pure and deterministic — no network, no clock, every byte comes from the
+    segments handed in."""
+    if not segments:
+        return {"chunks": [], "c2s_bytes": 0, "s2c_bytes": 0,
+                "packets": 0, "truncated": False}
+
+    seen: dict = {"c2s": set(), "s2c": set()}
+    totals = {"c2s": 0, "s2c": 0}
+    kept: list = []
+    truncated = False
+    for s in segments:
+        data = s.get("data") or b""
+        if not data:
+            continue
+        d = s["dir"]
+        seq = s.get("seq")
+        if seq is not None:
+            k = (seq, len(data))
+            if k in seen[d]:                 # exact retransmission — already have it
+                continue
+            seen[d].add(k)
+        room = max_bytes - totals[d]
+        if len(data) > room:
+            data = data[:room]
+            truncated = True
+        if not data:                         # this direction is already full
+            continue
+        totals[d] += len(data)
+        if kept and kept[-1][0] == d:        # merge into the current same-side run
+            kept[-1][1].append(data)
+        else:
+            kept.append((d, [data]))
+
+    chunks, payload_packets = [], 0
+    for d, buf in kept:
+        blob = b"".join(buf)
+        payload_packets += len(buf)
+        chunks.append({"dir": d, "bytes": len(blob), "text": _printable(blob),
+                       "b64": base64.b64encode(blob).decode("ascii")})
+    return {"chunks": chunks, "c2s_bytes": totals["c2s"], "s2c_bytes": totals["s2c"],
+            "packets": payload_packets, "truncated": truncated}
+
+
+def follow_stream(packets, index: int, *, max_bytes: int = _STREAM_MAX_BYTES):
+    """Reassemble the conversation that the packet at ``index`` belongs to.
+    ``packets`` is an iterable of ``(idx, scapy_pkt)``.  Returns the Follow-Stream
+    view (see :func:`build_stream`) with proto/client/server attached, or ``None``
+    when the index is not a TCP/UDP packet in the capture.  The client is the
+    endpoint that sent the first segment of the flow (the SYN side in a normal
+    capture)."""
+    members: list = []
+    tkey = None
+    for idx, pkt in packets:
+        ep = stream_endpoints(pkt)
+        if ep is None:
+            continue
+        proto, a, b = ep
+        key = (proto, _stream_key(a, b))
+        members.append((idx, proto, a, b, pkt, key))
+        if idx == index:
+            tkey = key
+    if tkey is None:
+        return None
+    mine = sorted((m for m in members if m[5] == tkey), key=lambda m: m[0])
+    _idx, proto, client_ep, server_ep, _pkt, _k = mine[0]
+    segs = [{"dir": "c2s" if a == client_ep else "s2c",
+             "seq": _seq_of(pkt) if p == "TCP" else None,
+             "order": idx, "data": _full_payload(pkt, p)}
+            for idx, p, a, _b, pkt, _k in mine]
+    view = build_stream(segs, max_bytes=max_bytes)
+    view.update({"proto": proto, "index": index,
+                 "client": f"{client_ep[0]}:{client_ep[1]}",
+                 "server": f"{server_ep[0]}:{server_ep[1]}"})
+    return view
