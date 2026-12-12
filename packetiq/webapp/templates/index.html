@@ -2005,6 +2005,7 @@ async function doFuse(){
 
 function newAnalysis(){
   resultData = null; jobId = null; selectedFile = null; cveLoadedFor = null;
+  resetLivePanel();   // starting over must also tear down any live session/poll
   { const cb=document.getElementById('nb-cve'); if(cb) cb.style.display='none'; }
   chatHistory = []; chatBusy = false; chatKeyAvail = null;
   document.getElementById('chat-panel').classList.remove('open');
@@ -2140,6 +2141,9 @@ function resetPerCaptureFilters(){
   if(_graphAnim){ cancelAnimationFrame(_graphAnim); _graphAnim = null; }
   const gc = document.getElementById('net-graph');
   if(gc){ const gx = gc.getContext('2d'); if(gx) gx.clearRect(0,0,gc.width,gc.height); }
+  // A previous live-capture session must not linger behind the new capture's
+  // results — clear its panel and stop any still-running poll/session.
+  resetLivePanel();
 }
 
 /* Land on the Dashboard for every freshly analysed capture, exactly like the
@@ -4263,6 +4267,35 @@ function _liveReset(){
   document.getElementById('live-stop').style.display='none';
   document.getElementById('live-analyze').style.display='none';
   document.getElementById('live-iface').disabled=false; document.getElementById('live-threshold').disabled=false;
+}
+
+/* Wipe the Live Monitor panel back to its idle state. Analysing a new capture
+   (an upload, or Stop & Analyze) must not leave the previous live session's
+   metrics, findings and packet stream sitting in the panel — and a still-running
+   poll must be stopped first, or its next tick would repopulate the table we
+   just cleared. A capture still live on the server is abandoned when the user
+   moves on to a new file, so it is stopped best-effort too. Idempotent: every
+   lookup is null-guarded and the fetch only fires when a session is open. */
+function resetLivePanel(){
+  if(livePoll){ clearInterval(livePoll); livePoll=null; }
+  if(liveSid){ fetch('/api/live/'+liveSid+'/stop',{method:'POST'}).catch(()=>{}); }
+  liveSid=null; liveSince=0; livePkSince=0; lastLiveSid=null;
+  liveStats=null; livePaused=false; liveSevFilter=''; livePkFilter='';
+  _liveReset();
+  const set = (id, fn) => { const el=document.getElementById(id); if(el) fn(el); };
+  set('live-dl',      el => el.style.display='none');
+  set('live-metrics', el => el.style.display='none');
+  set('live-insights',el => el.style.display='none');
+  set('live-tbody',   el => el.innerHTML='<tr><td colspan="5"><div class="no-data"><p>Detections appear here.</p></div></td></tr>');
+  set('live-pk-tbody',el => el.innerHTML='<tr><td colspan="5"><div class="no-data"><p>Every captured packet streams here.</p></div></td></tr>');
+  set('live-count',   el => el.textContent='0 findings');
+  set('live-pk-count',el => el.textContent='0 packets');
+  set('nb-live',      el => { el.textContent='0'; el.style.display='none'; });
+  set('live-status',  el => { el.textContent=''; el.style.color='var(--text-sub)'; });
+  set('live-priv',    el => { el.style.display='none'; el.textContent=''; });
+  set('live-pk-filter',  el => el.value='');
+  set('live-sevfilter',  el => el.value='');
+  set('live-pk-pause',   el => { el.innerHTML='⏸ Pause'; el.classList.remove('btn-primary'); });
 }
 async function stopLive(){
   if(livePoll){ clearInterval(livePoll); livePoll=null; }
