@@ -339,18 +339,30 @@ def covert_exfiltration(events: list[DetectionEvent]) -> list[AttackChain]:
 
 def lateral_movement_smb(events: list[DetectionEvent]) -> list[AttackChain]:
     """
-    External SMB traffic (port 445) combined with credential exposure
-    or brute force — hallmarks of worm propagation (WannaCry, EternalBlue)
-    or ransomware lateral movement.
+    SMB (port 445/139) crossing the network boundary — to or from an IP outside
+    the monitored LAN — optionally combined with credential exposure or brute
+    force. Internet-facing SMB is a hallmark of worm propagation (WannaCry,
+    EternalBlue) or ransomware lateral movement.
+
+    Only genuinely external SMB qualifies. The trigger is the ``external_ip``
+    evidence that ``detection.protocol_misuse._smb_to_internet`` sets *after* it
+    has already ruled out same-LAN traffic (including publicly addressed campus
+    /16s). Plain internal SMB1 — ordinary LAN file sharing — is a separate,
+    lower-severity hygiene finding; it mentions EternalBlue in its text but must
+    not be escalated to a CRITICAL cross-boundary chain here.
     """
     chains: list[AttackChain] = []
 
-    # SMB-to-external events are PROTOCOL_MISUSE with port 445 evidence
+    # Genuinely external SMB only. `_smb_to_internet` is the sole detector that
+    # sets `external_ip`, and only once it has excluded same-org traffic. Keying
+    # on that evidence (rather than the word "EternalBlue", which also appears in
+    # the benign "SMB1 dialect deprecated" hygiene finding) is what keeps routine
+    # internal LAN file sharing out of this CRITICAL chain.
     smb_events = [
         e for e in events
         if e.event_type == EventType.PROTOCOL_MISUSE
         and e.dst_port in (445, 139)
-        and "EternalBlue" in e.description
+        and e.evidence.get("external_ip")
     ]
 
     if not smb_events:
@@ -370,20 +382,24 @@ def lateral_movement_smb(events: list[DetectionEvent]) -> list[AttackChain]:
 
         linked = list({id(e): e for e in src_smb + related}.values())
 
+        ext_ips = ", ".join(sorted({e.evidence["external_ip"] for e in src_smb}))
+
         chains.append(_chain(
             name        = f"SMB Lateral Movement [{src_ip}]",
             description = (
-                f"{src_ip} initiated SMB connections to external IPs "
-                + (f"with {len(related)} correlated credential event(s)" if related else
-                   "(potential ransomware/EternalBlue propagation)")
+                f"SMB (445/139) crossed the network boundary — {src_ip} with "
+                f"external IP(s) {ext_ips} "
+                + (f"and {len(related)} correlated credential event(s)" if related else
+                   "— possible EternalBlue/ransomware propagation or inbound exploitation")
             ),
             events      = linked,
             severity    = Severity.CRITICAL,
             confidence  = 0.90 if related else 0.75,
             analyst_note= (
-                "External SMB traffic is a critical indicator. Possible scenarios: "
-                "EternalBlue exploit, ransomware spreading to external NAS/shares, "
-                "or data exfiltration via SMB. Block port 445 outbound immediately."
+                "SMB crossing the internet boundary is a critical indicator. Possible "
+                "scenarios: EternalBlue exploitation, ransomware reaching external "
+                "NAS/shares, or data exfiltration via SMB. SMB (445/139) should never "
+                "traverse the internet — block it at the perimeter in both directions."
             ),
         ))
 

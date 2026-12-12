@@ -107,6 +107,29 @@ def _is_trusted_domain(fqdn: str) -> bool:
     return False
 
 
+def _is_local_name_resolution(qname: str, dst: str) -> bool:
+    """True for mDNS / LLMNR link-local name resolution, which is never tunneling.
+
+    mDNS (224.0.0.251 / ff02::fb) and LLMNR (224.0.0.252 / ff02::1:3) are
+    link-local *multicast* service discovery — Bonjour/Avahi, Chromecast,
+    AirPrint printers, Spotify Connect. The traffic stays on the segment and
+    reaches no authoritative server, so it cannot carry an exfiltration tunnel.
+    Yet its instance names ("Jatin's MacBook Pro._device-info._tcp.local") and
+    the reserved ``.local`` pseudo-TLD (RFC 6762) routinely run past the
+    tunneling length threshold, so without this guard ordinary device discovery
+    reads as a HIGH "DNS tunneling" finding.
+
+    Recognised two ways, so a mis-stored destination still can't slip through:
+    a multicast destination (IPv4 224.0.0.0/4, or IPv6 ff00::/8 — matched even
+    with a trailing ``:port``), or a ``.local`` query name.
+    """
+    host = (dst or "").strip().strip("[]").lower()
+    octet = host.split(".", 1)[0]
+    if host.startswith("ff") or (octet.isdigit() and 224 <= int(octet) <= 239):
+        return True
+    return (qname or "").rstrip(".").lower().endswith(".local")
+
+
 def detect(result: ExtractionResult) -> list[DetectionEvent]:
     events: list[DetectionEvent] = []
     events.extend(_dga_detection(result))
@@ -335,6 +358,10 @@ def _tunneling_detection(result: ExtractionResult) -> list[DetectionEvent]:
     DNS tunneling tools (dnscat2, iodine) encode data in query names,
     producing unusually long subdomain labels. Flag queries where the
     full FQDN exceeds TUNNEL_LABEL_LENGTH characters.
+
+    mDNS/LLMNR link-local service discovery is excluded: its instance names run
+    long but it is multicast traffic that never reaches an authoritative server,
+    so it cannot be a tunnel (see `_is_local_name_resolution`).
     """
     events: list[DetectionEvent] = []
     seen_sources: set[str] = set()
@@ -347,7 +374,9 @@ def _tunneling_detection(result: ExtractionResult) -> list[DetectionEvent]:
     long_by_src: Counter = Counter()
     for x in result.dns_queries:
         xname = x.get("qname", "") or ""
-        if len(xname) >= TUNNEL_LABEL_LENGTH and not _is_trusted_domain(xname):
+        if (len(xname) >= TUNNEL_LABEL_LENGTH
+                and not _is_trusted_domain(xname)
+                and not _is_local_name_resolution(xname, x.get("dst", "") or "")):
             long_by_src[x.get("src", "")] += 1
 
     for q in result.dns_queries:
@@ -357,6 +386,11 @@ def _tunneling_detection(result: ExtractionResult) -> list[DetectionEvent]:
 
         # Trusted CDNs with long names (CDN tokens, signed URLs) → skip
         if _is_trusted_domain(qname):
+            continue
+
+        # mDNS/LLMNR (Bonjour, Chromecast, AirPrint) uses long `.local` names to
+        # a multicast group — link-local discovery, not an exfiltration tunnel.
+        if _is_local_name_resolution(qname, q.get("dst", "") or ""):
             continue
 
         src = q.get("src", "")

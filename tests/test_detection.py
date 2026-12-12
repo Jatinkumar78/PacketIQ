@@ -67,6 +67,46 @@ def test_benign_domains_not_flagged_as_dga():
     assert not [e for e in events if "DGA" in e.description.upper()]
 
 
+def test_mdns_not_flagged_as_dns_tunneling():
+    """mDNS / Bonjour service discovery must never read as DNS tunneling.
+
+    Regression for a real false positive: long `.local` instance names
+    (Chromecast, AirPrint, Spotify Connect, a laptop's own name) addressed to
+    the mDNS multicast groups 224.0.0.251 / ff02::fb clear the oversized-name
+    threshold and surfaced as HIGH "DNS tunneling". That traffic is link-local
+    multicast — it never leaves the segment and reaches no authoritative server,
+    so it cannot be an exfiltration channel. A genuine tunnel to a unicast
+    server must still fire, so the guard is targeted, not a blanket mute.
+    """
+    from packetiq.detection.models import EventType
+    from packetiq.extractor.data_extractor import ExtractionResult
+
+    long_mdns = "Jatins MacBook Pro (Work Laptop)._companion-link._tcp.local"
+    assert len(long_mdns) >= dns_anomaly.TUNNEL_LABEL_LENGTH
+
+    res = ExtractionResult()
+    res.dns_queries = [
+        {"ts": 1.0, "src": "192.168.0.66", "dst": "224.0.0.251", "qname": long_mdns},
+        {"ts": 1.0, "src": "fe80::c4c:d73e:81ec:36e9", "dst": "ff02::fb", "qname": long_mdns},
+    ]
+    assert not [e for e in dns_anomaly.detect(res)
+                if e.event_type == EventType.DNS_TUNNELING], (
+        "mDNS to a multicast group is link-local discovery, not a tunnel"
+    )
+
+    # The guard must not blind the detector to a real tunnel: a long, non-.local
+    # name to a unicast server still fires.
+    real = ExtractionResult()
+    real.dns_queries = [{
+        "ts": 1.0, "src": "10.0.0.5", "dst": "45.33.32.156",
+        "qname": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6.chunk2.exfil.evil-tunnel.com",
+    }]
+    assert [e for e in dns_anomaly.detect(real)
+            if e.event_type == EventType.DNS_TUNNELING], (
+        "a genuine oversized-name tunnel to a unicast server must still fire"
+    )
+
+
 def test_xmas_flag_parsing():
     """The flag tokenizer must split concatenated tokens regardless of order."""
     assert protocol_misuse._flag_set("FINPSHURG") == {"FIN", "PSH", "URG"}
