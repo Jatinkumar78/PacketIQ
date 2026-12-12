@@ -122,9 +122,14 @@ def build_pdf(out_path: str, res: dict) -> bool:
         story += _s_findings(n, events, S, colors, mm)
         story += _s_finding_details(n, events, S, colors, mm, KeepTogether, Spacer)
         story += _s_chains(n, chains, S, Spacer, KeepTogether)
+        story += _s_credentials(n, res, S, colors, mm)
+        story += _s_fingerprints(n, res, S, colors, mm)
+        story += _s_attribution(n, res, S, colors, mm)
+        story += _s_predictions(n, res, S, colors, mm)
         story += _s_mitre(n, res, S, colors, mm)
         story += _s_network(n, res, S, colors, mm)
         story += _s_iocs(n, res, S, colors, mm)
+        story += _s_sigma(n, res, S, colors, mm)
         story += _s_actions(n, events, S)
         story += _s_limitations(n, res, S)
 
@@ -560,6 +565,186 @@ def _s_chains(n, chains, S, Spacer, KeepTogether):
     return out
 
 
+def _s_credentials(n, res, S, colors, mm):
+    """Recovered credentials, decoded commands, secrets/flags and exfiltrated files.
+    Everything here was carved from the capture's own cleartext / credential material."""
+    from reportlab.platypus import Paragraph
+    out = _heading(n, S)
+    records = (res.get("credential_exposure", {}) or {}).get("records", []) or []
+    off = res.get("offline", {}) or {}
+    commands: list = []
+    for sess in off.get("command_sessions", []) or []:
+        commands.extend(sess)
+    commands.extend(off.get("commands", []) or [])
+    flags = list(off.get("flags", []) or [])
+    files = list(off.get("exfiltrated_files", []) or [])
+    creds = [r for r in records if r.get("plaintext") or r.get("hash")]
+
+    if not creds and not commands and not flags and not files:
+        out.append(Paragraph("No credentials, secrets or decoded artefacts were recovered from "
+                             "this capture.", S["body"]))
+        return out
+
+    if creds:
+        out.append(Paragraph("Credential material recovered from the capture, aligned to its "
+                             "account and resolved to plaintext where it was cracked. Treat every "
+                             "value below as compromised and rotate it.", S["body"]))
+        rows = [[Paragraph("<b>Account</b>", S["cellh"]), Paragraph("<b>Recovered secret</b>", S["cellh"]),
+                 Paragraph("<b>Type</b>", S["cellh"]), Paragraph("<b>How it was obtained</b>", S["cellh"])]]
+        for r in creds[:20]:
+            plain, h = r.get("plaintext"), r.get("hash")
+            if plain:
+                secret, kind = plain, "Plaintext"
+            else:  # the creds filter guarantees a hash when plaintext is absent
+                secret = f"{str(h)[:38]}…" if len(str(h)) > 38 else h
+                kind = "Hash"
+            princ = _esc(r.get("principal", "—") or "—")
+            if r.get("domain"):
+                princ = f"{_esc(r['domain'])}\\{princ}"
+            src = "; ".join(str(s) for s in (r.get("sources") or [])[:2]) or "—"
+            rows.append([
+                Paragraph(f"<font face='Courier' size='7.4'>{princ}</font>", S["cell"]),
+                Paragraph(f"<font face='Courier' size='7.4'>{_esc(secret)}</font>", S["cell"]),
+                Paragraph(kind, S["cell"]),
+                Paragraph(_esc(src), S["small"])])
+        out.append(_table(rows, [34 * mm, 48 * mm, 18 * mm, 78 * mm], colors, mm))
+
+    if commands:
+        out.append(Paragraph("Commands recovered from the session (decrypted or reconstructed):", S["h2"]))
+        for i, c in enumerate(commands[:20], 1):
+            out.append(Paragraph(f"<b>{i}.</b>&nbsp;<font face='Courier' size='7.6'>{_esc(c)}</font>",
+                                 S["small"]))
+
+    if flags:
+        out.append(Paragraph("<b>Secrets / flags recovered:</b> "
+                             + ", ".join(f"<font face='Courier'>{_esc(f)}</font>" for f in flags[:12]),
+                             S["small"]))
+    if files:
+        out.append(Paragraph("<b>Files written or exfiltrated:</b> "
+                             + ", ".join(f"<font face='Courier' size='7.4'>{_esc(p)}</font>" for p in files[:12]),
+                             S["small"]))
+    return out
+
+
+def _s_fingerprints(n, res, S, colors, mm):
+    """Passive OS/stack fingerprints — indicators from TTL and the TCP SYN, not identifications."""
+    from reportlab.platypus import Paragraph
+    out = _heading(n, S)
+    fps = [f for f in (res.get("fingerprints", []) or []) if f.get("src_ip")]
+    if not fps:
+        out.append(Paragraph("No passive host fingerprints were derived from this capture.", S["body"]))
+        return out
+    out.append(Paragraph("Operating-system hints derived passively from each host's IP TTL and, where "
+                         "the host opened a TCP connection, its SYN stack signature — advertised window, "
+                         "MSS and the p0f-style option layout (initial-TTL:window:options). These are "
+                         "indicators for triage, not identifications.", S["body"]))
+    rows = [[Paragraph("<b>Host</b>", S["cellh"]), Paragraph("<b>OS guess</b>", S["cellh"]),
+             Paragraph("<b>TTL</b>", S["cellh"]), Paragraph("<b>Window</b>", S["cellh"]),
+             Paragraph("<b>MSS</b>", S["cellh"]), Paragraph("<b>SYN signature</b>", S["cellh"]),
+             Paragraph("<b>Scope</b>", S["cellh"])]]
+    for f in fps[:30]:
+        win = f.get("tcp_window")
+        mss = f.get("mss")
+        rows.append([
+            Paragraph(f"<font face='Courier' size='7.4'>{_esc(f.get('src_ip', ''))}</font>", S["cell"]),
+            Paragraph(_esc(f.get("os_guess") or "—"), S["cell"]),
+            Paragraph(_esc(f.get("observed_ttl", "—")), S["cell"]),
+            Paragraph(_esc(win if win is not None else "—"), S["cell"]),
+            Paragraph(_esc(mss if mss is not None else "—"), S["cell"]),
+            Paragraph(f"<font face='Courier' size='7'>{_esc(f.get('tcp_signature') or '—')}</font>", S["cell"]),
+            Paragraph("External" if f.get("is_external") else "Internal", S["cell"])])
+    out.append(_table(rows, [30 * mm, 36 * mm, 12 * mm, 18 * mm, 14 * mm, 46 * mm, 20 * mm], colors, mm))
+    return out
+
+
+def _s_attribution(n, res, S, colors, mm):
+    """Threat-actor technique overlap — similarity only, explicitly not attribution."""
+    from reportlab.platypus import KeepTogether, Paragraph, Spacer
+    out = _heading(n, S)
+    attrs = [a for a in (res.get("attributions", []) or []) if a.get("name") or a.get("actor")]
+    if not attrs:
+        out.append(Paragraph("No observed behaviour overlapped a tracked threat-actor profile.", S["body"]))
+        return out
+    out.append(Paragraph(f"<i>{_esc(st.ATTRIBUTION_CAVEAT)}</i>", S["small"]))
+    for a in attrs[:5]:
+        name = a.get("name") or a.get("actor") or "—"
+        block = [Paragraph(
+            f"<b>{_esc(name)}</b>"
+            + (f" <font size='8'>({_esc(', '.join(str(x) for x in a.get('aliases', [])[:3]))})</font>"
+               if a.get("aliases") else ""), S["h2"])]
+        scores = []
+        if a.get("confidence") is not None:
+            scores.append(f"TTP overlap {_esc(a['confidence'])}%")
+        if a.get("coverage") is not None:
+            scores.append(f"profile seen {_esc(a['coverage'])}%")
+        if a.get("specificity") is not None:
+            scores.append(f"explains {_esc(a['specificity'])}% of capture")
+        if scores:
+            block.append(Paragraph(" &nbsp;·&nbsp; ".join(scores), S["muted"]))
+        bits = [str(a[k]) for k in ("origin", "motivation", "mitre_group") if a.get(k)]
+        if bits:
+            block.append(Paragraph(_esc(" · ".join(bits)), S["small"]))
+        if a.get("matched_ttps"):
+            block.append(Paragraph("<b>Shared techniques:</b> "
+                                   + _esc(", ".join(str(t) for t in a["matched_ttps"][:10])), S["small"]))
+        if a.get("description"):
+            block.append(Paragraph(f"<i>{_esc(str(a['description'])[:400])}</i>", S["small"]))
+        block.append(Spacer(1, 7))
+        out.append(KeepTogether(block))
+    return out
+
+
+def _s_predictions(n, res, S, colors, mm):
+    """Grounded forecast of likely next actions — for prioritisation, not observed fact."""
+    from reportlab.platypus import Paragraph
+    out = _heading(n, S)
+    preds = list(res.get("predictions", []) or [])
+    if not preds:
+        out.append(Paragraph("No forward-looking predictions were derived for this capture.", S["body"]))
+        return out
+    out.append(Paragraph("Likely next actions, projected from the stage this activity has already "
+                         "reached. These are forecasts to help prioritise, not observed events.", S["body"]))
+    rows = [[Paragraph("<b>Predicted action</b>", S["cellh"]), Paragraph("<b>Likelihood</b>", S["cellh"]),
+             Paragraph("<b>Severity</b>", S["cellh"]), Paragraph("<b>Why</b>", S["cellh"])]]
+    for p in preds[:12]:
+        like = p.get("likelihood", "")
+        like_s = f"{like}%" if isinstance(like, (int, float)) else _esc(like or "—")
+        rows.append([
+            Paragraph(_esc(p.get("attack", "—")), S["cell"]),
+            Paragraph(like_s, S["cell"]),
+            _sev(p.get("severity", ""), S),
+            Paragraph(_esc(str(p.get("rationale", "") or "—")[:200]), S["small"])])
+    out.append(_table(rows, [46 * mm, 20 * mm, 22 * mm, 90 * mm], colors, mm))
+    return out
+
+
+def _s_sigma(n, res, S, colors, mm):
+    """Summary of the deployable SIGMA rules generated from this capture's findings."""
+    from reportlab.platypus import Paragraph
+    out = _heading(n, S)
+    rules = res.get("sigma_rules", []) or []
+    if not rules:
+        out.append(Paragraph("No SIGMA detection rules were generated for this capture.", S["body"]))
+        return out
+    by_level: dict = {}
+    for r in rules:
+        lvl = str(r.get("level", "—")).lower()
+        by_level[lvl] = by_level.get(lvl, 0) + 1
+    order = ("critical", "high", "medium", "low", "informational")
+    summary = ", ".join(f"{by_level[l]} {l}" for l in order if l in by_level) or f"{len(rules)} rule(s)"
+    out.append(Paragraph(f"PacketIQ generated <b>{len(rules)}</b> deployable SIGMA rule(s) from the "
+                         f"findings in this capture ({_esc(summary)}), ready to import into a SIEM. "
+                         f"The full YAML is available from the SIGMA bundle export.", S["body"]))
+    rows = [[Paragraph("<b>Level</b>", S["cellh"]), Paragraph("<b>Rule title</b>", S["cellh"])]]
+    for r in rules[:20]:
+        rows.append([_sev(r.get("level", ""), S), Paragraph(_esc(r.get("title", "")), S["cell"])])
+    out.append(_table(rows, [26 * mm, 152 * mm], colors, mm))
+    if len(rules) > 20:
+        out.append(Paragraph(f"A further {len(rules) - 20} rule(s) are included in the bundle export.",
+                             S["muted"]))
+    return out
+
+
 def _s_mitre(n, res, S, colors, mm):
     from reportlab.platypus import Paragraph
     out = _heading(n, S)
@@ -664,8 +849,6 @@ def _s_actions(n, events, S):
 def _s_limitations(n, res, S):
     from reportlab.platypus import Paragraph
     out = [*_heading(n, S), Paragraph(_esc(st.LIMITATIONS), S["body"])]
-    if res.get("attributions"):
-        out.append(Paragraph(_esc(st.ATTRIBUTION_CAVEAT), S["body"]))
     out.append(Paragraph(
         f"Report {_esc(st.report_id(res.get('meta', {}).get('filename', 'capture'), res.get('meta', {}).get('sha256', '')))} "
         f"· generated {_esc(st.generated_at())} by {_esc(st.BRAND)} v{_esc(st.tool_version())}. "

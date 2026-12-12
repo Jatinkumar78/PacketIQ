@@ -28,6 +28,44 @@ _RES = {
          "phases": ["Command & Control"], "description": "Covert DNS channel.",
          "mitre": [{"id": "T1071.004", "name": "DNS", "tactic": "Command and Control"}]},
     ],
+    # --- 2.0.0 forensic outputs: every rendered field below is a real serialised key --- #
+    "credential_exposure": {"records": [
+        {"principal": "svc_sql", "domain": "CORP", "plaintext": "Summer2026!",
+         "hash": None, "sources": ["FTP login sent unencrypted (read off the wire)"],
+         "confirmed_in_ad": True},
+        {"principal": "jdoe", "domain": None, "plaintext": None,
+         "hash": "$krb5asrep$23$jdoe@CORP:" + "ab" * 40,
+         "sources": ["Kerberos AS-REP roast (account has pre-authentication disabled)"]},
+    ]},
+    "offline": {"credentials": {"svc_sql": "Summer2026!"},
+                "command_sessions": [["whoami", "net user /domain"]],
+                "commands": ["ipconfig /all"],
+                "flags": ["PACKETIQ{demo_flag_recovered}"],
+                "exfiltrated_files": ["/var/www/html/shell.php"]},
+    "fingerprints": [
+        {"src_ip": "172.20.10.3", "os_guess": "Linux / Android", "observed_ttl": 63,
+         "initial_ttl": 64, "hops": 1, "is_external": False,
+         "tcp_window": 5840, "mss": 1460, "tcp_signature": "64:5840:M1460,S,T,N,W0"},
+        {"src_ip": "45.33.32.156", "os_guess": "Windows", "observed_ttl": 120,
+         "initial_ttl": 128, "hops": 8, "is_external": True},
+    ],
+    "attributions": [
+        {"name": "APT-Demo", "aliases": ["DemoBear", "FancyDemo"], "origin": "Unknown",
+         "motivation": "Espionage", "confidence": 42, "coverage": 30, "specificity": 55,
+         "matched_ttps": ["T1046", "T1110"], "description": "Behavioural overlap only.",
+         "mitre_group": "G0001", "target_sectors": ["Finance"], "disclaimer": ""},
+    ],
+    "predictions": [
+        {"attack": "Lateral movement via SMB", "category": "lateral", "likelihood": 65,
+         "severity": "HIGH", "rationale": "A host scan on 445 commonly precedes SMB lateral movement.",
+         "recommendation": "Segment the subnet.", "evidence": [], "mitre": ["T1021.002"], "affected": []},
+        {"attack": "Data exfiltration", "category": "exfil", "likelihood": "Medium",
+         "severity": "MEDIUM", "rationale": "A C2 channel is already established.",
+         "recommendation": "Monitor egress.", "evidence": [], "mitre": [], "affected": []},
+    ],
+    "sigma_rules": [{"title": f"PacketIQ demo rule {i}",
+                     "level": ("critical", "high", "medium", "low")[i % 4],
+                     "yaml": "title: x\ndetection:\n  condition: selection"} for i in range(21)],
 }
 
 

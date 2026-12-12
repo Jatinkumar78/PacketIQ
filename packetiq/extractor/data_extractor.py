@@ -220,6 +220,7 @@ class ExtractionResult:
 
     # ── Passive fingerprinting ───────────────────────────────────
     src_ip_ttl: dict = field(default_factory=dict)   # ip → first observed TTL
+    src_syn_sig: dict = field(default_factory=dict)  # ip → {window, opts} from its first SYN
 
     # ── Raw timeline (chronologically sorted list of key events) ─
     timeline: list = field(default_factory=list)
@@ -244,6 +245,7 @@ class DataExtractor:
         self._ip_dst_counts:   dict = defaultdict(int)
         self._flows:           dict = {}
         self._src_ip_ttl:      dict = {}
+        self._src_syn_sig:     dict = {}
 
         # TCP half-open tracking: key=(src,dst,dport) → list of SYN timestamps
         self._syn_map:  dict = defaultdict(list)
@@ -335,6 +337,13 @@ class DataExtractor:
                 r.external_ips.add(record.src_ip)
             if record.ttl and record.src_ip not in self._src_ip_ttl:
                 self._src_ip_ttl[record.src_ip] = record.ttl
+            # A host's first *pure* SYN carries its TCP/IP stack signature — the
+            # SYN-ACK is the responder's stack, so take the SYN only (flags == SYN).
+            if record.tcp_flags == "SYN" and record.src_ip not in self._src_syn_sig:
+                self._src_syn_sig[record.src_ip] = {
+                    "window": record.tcp_window,
+                    "opts":   record.tcp_opts,
+                }
 
         if record.dst_ip:
             self._ip_dst_counts[record.dst_ip] += 1
@@ -675,6 +684,7 @@ class DataExtractor:
         r.tcp_syn_pairs         = dict(self._syn_map)
         r.tcp_synack_pairs      = set(self._synack_map)
         r.src_ip_ttl            = self._src_ip_ttl
+        r.src_syn_sig           = self._src_syn_sig
 
         # ARP host-discovery / spoofing evidence
         r.arp_request_targets = {ip: set(t) for ip, t in self._arp_targets.items()}

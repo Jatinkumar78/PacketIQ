@@ -13,7 +13,7 @@ def test_section_order_is_the_single_source_of_truth():
     assert st.SECTIONS[0] == "Executive Summary"
     assert st.SECTIONS[1] == "Scope & Methodology"
     assert st.SECTIONS[-1] == "Limitations & Assurance"
-    assert len(st.SECTIONS) == 12
+    assert len(st.SECTIONS) == 17
     assert len(set(st.SECTIONS)) == len(st.SECTIONS)      # no duplicates
 
 

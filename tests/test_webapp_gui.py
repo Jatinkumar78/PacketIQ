@@ -180,6 +180,35 @@ def test_packet_browser_list_search_detail(client, tmp_path):
     assert client.get(f"/api/packets/{job}/99999").status_code == 404
 
 
+def test_packet_plot_endpoint(client, tmp_path):
+    from scapy.all import IP, TCP, UDP, Ether, wrpcap
+    from scapy.layers.dns import DNS, DNSQR
+    pkts = []
+    for i in range(10):
+        x = Ether() / IP(src="45.33.32.156", dst="192.168.1.50") / TCP(sport=40000 + i, dport=22, flags="S")
+        x.time = 1700000000.0 + i
+        pkts.append(x)
+    d = Ether() / IP(src="192.168.1.50", dst="8.8.8.8") / UDP(sport=33000, dport=53) / DNS(rd=1, qd=DNSQR(qname="evil.example.xyz"))
+    d.time = 1700000050.0
+    pkts.append(d)
+    p = tmp_path / "plot.pcap"
+    wrpcap(str(p), pkts)
+    job = _analyze(client, p, "plot.pcap")
+
+    pl = client.get(f"/api/packets/{job}/plot").json()
+    assert pl["total"] == 11
+    assert sum(b["packets"] for b in pl["throughput"]) == 11
+    assert any(b["count"] for b in pl["size_hist"])
+    assert sum(b["count"] for b in pl["dns_qlen_hist"]) == 1    # the one DNS query
+
+    # filtered to just the DNS packet
+    f = client.get(f"/api/packets/{job}/plot", params={"q": "evil.example.xyz"}).json()
+    assert f["total"] == 1
+
+    # a job whose capture is gone → 410
+    assert client.get("/api/packets/nope/plot").status_code == 410
+
+
 def test_packet_explain_guard(client, tmp_path, monkeypatch):
     job = _analyze(client, _bf_pcap(tmp_path), "bf.pcap")
     monkeypatch.chdir(tmp_path)   # no .env here → AI treated as unconfigured

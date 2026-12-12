@@ -241,6 +241,9 @@ svg{flex-shrink:0}
 .grid-auto{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
 .chart-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
 .chart-card canvas{max-height:200px}
+.pk-star{cursor:pointer;margin-right:7px;color:var(--text-dim,#64748b);font-size:13px;user-select:none;transition:color .12s}
+.pk-star:hover{color:var(--warning,#f59e0b)}
+.pk-star.on{color:var(--warning,#f59e0b)}
 
 /* Severity badges */
 .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;letter-spacing:.03em}
@@ -1353,7 +1356,7 @@ tbody tr:hover td{background:var(--surface2)}
         <div class="card" style="padding:0;overflow:hidden">
           <div class="tbl-wrap">
             <table>
-              <thead><tr><th>IP Address</th><th>OS</th><th>Observed TTL</th><th>Initial TTL</th><th>Hops</th><th>Scope</th></tr></thead>
+              <thead><tr><th>IP Address</th><th>OS</th><th>TTL</th><th>Window</th><th>MSS</th><th>SYN signature</th><th>Scope</th></tr></thead>
               <tbody id="fp-tbody"></tbody>
             </table>
           </div>
@@ -1621,7 +1624,23 @@ tbody tr:hover td{background:var(--surface2)}
           <input class="filter-input" id="pk-search" placeholder="Filter: http or dns · tcp and 443 · not arp · &quot;GET /admin&quot; …" title="Protocol keywords (http, https/tls, dns, tcp, udp, icmp, arp, ssh…) match exactly; anything else matches IPs/ports/text. Combine with spaces or 'and'; use 'or', 'not' / '!', and &quot;quoted phrases&quot; — operators are case-insensitive." style="width:360px" onkeydown="if(event.key==='Enter')searchPackets()">
           <button class="btn btn-secondary btn-sm" onclick="searchPackets()">Search</button>
           <button class="btn btn-ghost btn-sm" onclick="document.getElementById('pk-search').value='';searchPackets()">Clear</button>
+          <button class="btn btn-ghost btn-sm" id="pk-plot-btn" onclick="togglePlots()" title="Graph packet size, throughput and DNS query length over the filtered set">📊 Plots</button>
+          <button class="btn btn-ghost btn-sm" id="pk-marked-btn" onclick="toggleMarkedOnly()" title="Show only the packets you have marked"><span id="pk-marked-star">☆</span> Marked (<span id="pk-mark-count">0</span>)</button>
+          <button class="btn btn-ghost btn-sm" id="pk-mark-export" onclick="exportMarks()" title="Download your marked packets and notes as JSON" style="display:none">⤓ Export</button>
           <span class="result-count" id="pk-count"></span>
+        </div>
+        <div id="pk-plots" style="display:none;margin-bottom:14px">
+          <div class="card" style="padding:16px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+              <div class="sec-sub" style="margin:0">Field-value plots over <span id="pk-plot-scope">all packets</span> · <span id="pk-plot-total"></span></div>
+              <button class="btn btn-ghost btn-sm" onclick="loadPlots()">↻ Refresh</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+              <div class="chart-card" style="grid-column:1/-1"><div class="sec-sub" style="margin:0 0 6px;font-weight:600">Throughput over time (packets per bucket)</div><canvas id="plot-tput"></canvas></div>
+              <div class="chart-card"><div class="sec-sub" style="margin:0 0 6px;font-weight:600">Packet-size distribution (bytes)</div><canvas id="plot-size"></canvas></div>
+              <div class="chart-card"><div class="sec-sub" style="margin:0 0 6px;font-weight:600">DNS query-length distribution</div><canvas id="plot-dns"></canvas></div>
+            </div>
+          </div>
         </div>
         <div id="pk-legend" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;font-size:10.5px"></div>
         <div class="tbl-wrap">
@@ -1649,9 +1668,11 @@ tbody tr:hover td{background:var(--surface2)}
       <button class="btn btn-ghost btn-sm" onclick="closePacket()">✕ Close</button>
     </div>
     <div id="pkt-summary" style="font-size:12px;color:var(--text-sub);margin-bottom:10px;word-break:break-word"></div>
-    <div style="margin-bottom:12px">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
       <button class="btn btn-primary btn-sm" id="pkt-explain-btn" onclick="explainPacket()">Explain with AI</button>
+      <button class="btn btn-secondary btn-sm" id="pkt-mark-btn" onclick="toggleMarkCurrent()">☆ Mark</button>
     </div>
+    <textarea id="pkt-note" placeholder="Investigation note for this packet (saved in this browser, per capture)…" oninput="saveCurrentNote()" style="display:none;width:100%;min-height:52px;background:var(--card,#111827);border:1px solid var(--border,#1e293b);border-radius:8px;padding:8px;font-size:12px;color:var(--text,#e5edf5);margin-bottom:12px;resize:vertical;font-family:inherit"></textarea>
     <div id="pkt-ai" style="display:none;background:var(--card,#111827);border:1px solid var(--border,#1e293b);border-radius:10px;padding:14px;margin-bottom:14px;font-size:13px;line-height:1.6"></div>
     <div class="card-title" style="margin:6px 0">Layers</div>
     <div id="pkt-layers"></div>
@@ -2766,10 +2787,11 @@ function renderAssets(d){
       <td class="ip-text">${esc(f.src_ip)}</td>
       <td>${esc(f.os_guess)}</td>
       <td class="mono" style="color:var(--text-sub)">${f.observed_ttl}</td>
-      <td class="mono" style="color:var(--text-sub)">${f.initial_ttl}</td>
-      <td class="mono" style="color:var(--text-sub)">${f.hops}</td>
+      <td class="mono" style="color:var(--text-sub)">${f.tcp_window!=null?f.tcp_window:'&mdash;'}</td>
+      <td class="mono" style="color:var(--text-sub)">${f.mss!=null?f.mss:'&mdash;'}</td>
+      <td class="mono" style="color:var(--text-sub);font-size:11px">${f.tcp_signature?esc(f.tcp_signature):'&mdash;'}</td>
       <td>${f.is_external?'<span class="badge badge-HIGH">External</span>':'<span class="badge badge-INFO">Internal</span>'}</td>
-    </tr>`).join('') || '<tr><td colspan="6"><div class="no-data" style="padding:24px"><p>No OS fingerprints detected</p></div></td></tr>';
+    </tr>`).join('') || '<tr><td colspan="7"><div class="no-data" style="padding:24px"><p>No OS fingerprints detected</p></div></td></tr>';
 }
 
 /* ── Host Identity ── */
@@ -3183,7 +3205,7 @@ function renderCVEs(j){
 }
 
 /* ── Packet browser + inspector ── */
-let pkOffset = 0, pkQuery = '', pkLoadedFor = null, pkCurrent = null;
+let pkOffset = 0, pkQuery = '', pkLoadedFor = null, pkCurrent = null, pkByNo = {}, markedOnly = false;
 function ensurePackets(){
   if(jobId && pkLoadedFor !== jobId){
     pkLoadedFor = jobId;
@@ -3195,13 +3217,123 @@ function ensurePackets(){
 }
 async function searchPackets(){
   if(!jobId) return;
+  markedOnly=false; _setMarkedBtn(false);
   renderPkLegend();
   pkQuery = (document.getElementById('pk-search').value||'').trim();
   pkOffset = 0;
   document.getElementById('pk-tbody').innerHTML = '<tr><td colspan="7"><div class="no-data"><p>Loading packets…</p></div></td></tr>';
   await _fetchPackets(false);
+  if(document.getElementById('pk-plots').style.display !== 'none') loadPlots();
 }
 async function loadMorePackets(){ await _fetchPackets(true); }
+
+/* ── Field-value plots (Wireshark-style IO graph + distributions) ── */
+let plotTput=null, plotSize=null, plotDns=null;
+function togglePlots(){
+  const box=document.getElementById('pk-plots');
+  const show = box.style.display==='none';
+  box.style.display = show?'block':'none';
+  if(show) loadPlots();
+}
+async function loadPlots(){
+  if(!jobId) return;
+  const q=(document.getElementById('pk-search').value||'').trim();
+  document.getElementById('pk-plot-scope').textContent = q?('packets matching "'+q+'"'):'all packets';
+  let d;
+  try{ const r=await fetch('/api/packets/'+jobId+'/plot?q='+encodeURIComponent(q)); d=await r.json(); if(!r.ok) throw 0; }
+  catch(e){ document.getElementById('pk-plot-total').textContent='plot unavailable'; return; }
+  document.getElementById('pk-plot-total').textContent = (d.total||0).toLocaleString()+' packets';
+  const tick={color:'#8ba3bf',font:{family:'inherit',size:10}}, grid={color:'rgba(30,48,80,.6)'};
+  const axes={plugins:{legend:{display:false}},scales:{x:{ticks:tick,grid:grid},y:{ticks:tick,grid:grid,beginAtZero:true}},maintainAspectRatio:true};
+  const bar=t=>({type:'bar',data:{labels:t.map(x=>x.x),datasets:[{data:t.map(x=>x.count),backgroundColor:'#3b82f6',borderRadius:3,borderWidth:0}]},options:axes});
+  if(plotTput) plotTput.destroy();
+  const tp=d.throughput||[];
+  plotTput=new Chart(document.getElementById('plot-tput'),{type:'line',
+    data:{labels:tp.map(b=>b.t+'s'),datasets:[{data:tp.map(b=>b.packets),borderColor:'#10b981',backgroundColor:'rgba(16,185,129,.15)',fill:true,tension:.25,pointRadius:0,borderWidth:2}]},
+    options:axes});
+  if(plotSize) plotSize.destroy();
+  plotSize=new Chart(document.getElementById('plot-size'),bar(d.size_hist||[]));
+  if(plotDns) plotDns.destroy();
+  const dns=d.dns_qlen_hist||[], dnsCard=document.getElementById('plot-dns').closest('.chart-card');
+  if(dns.length){ dnsCard.style.display=''; plotDns=new Chart(document.getElementById('plot-dns'),bar(dns)); }
+  else { dnsCard.style.display='none'; }
+}
+
+/* ── Packet marking / bookmarking (client-side, saved per capture) ── */
+function captureKey(){ return (resultData&&resultData.meta&&resultData.meta.sha256) || jobId || 'anon'; }
+function getMarks(){ try{ return JSON.parse(localStorage.getItem('piq_marks_'+captureKey())||'{}'); }catch(e){ return {}; } }
+function saveMarks(m){ try{ localStorage.setItem('piq_marks_'+captureKey(), JSON.stringify(m)); }catch(e){} }
+function isMarked(no){ return Object.prototype.hasOwnProperty.call(getMarks(), String(no)); }
+function markCountRefresh(){
+  const n=Object.keys(getMarks()).length;
+  const c=document.getElementById('pk-mark-count'); if(c) c.textContent=n;
+  const ex=document.getElementById('pk-mark-export'); if(ex) ex.style.display = n? 'inline-flex':'none';
+}
+function toggleMark(ev, no){
+  if(ev) ev.stopPropagation();
+  const m=getMarks(), k=String(no);
+  if(m[k]) delete m[k];
+  else { const p=pkByNo[no]||{no:no}; m[k]={no:no, note:'', src:p.src||'', dst:p.dst||'', proto:p.proto||'', length:p.length, ts_str:p.ts_str||'', info:p.info||''}; }
+  saveMarks(m);
+  markCountRefresh();
+  if(markedOnly){ renderMarkedView(); if(pkCurrent==no) reflectDrawerMark(); return; }
+  document.querySelectorAll('.pk-star[data-no="'+no+'"]').forEach(s=>{
+    const on=isMarked(no); s.textContent=on?'★':'☆'; s.classList.toggle('on',on);
+  });
+  if(pkCurrent==no) reflectDrawerMark();
+}
+function toggleMarkCurrent(){ if(pkCurrent!=null) toggleMark(null, pkCurrent); }
+function reflectDrawerMark(){
+  if(pkCurrent==null) return;
+  const on=isMarked(pkCurrent), btn=document.getElementById('pkt-mark-btn'), note=document.getElementById('pkt-note');
+  if(btn) btn.textContent = on?'★ Marked':'☆ Mark';
+  if(note){ note.style.display = on?'block':'none'; if(on){ note.value=(getMarks()[String(pkCurrent)]||{}).note||''; } }
+}
+function saveCurrentNote(){
+  const m=getMarks(), k=String(pkCurrent);
+  if(!m[k]) return;
+  m[k].note=document.getElementById('pkt-note').value; saveMarks(m);
+}
+function _setMarkedBtn(on){
+  const s=document.getElementById('pk-marked-star'), b=document.getElementById('pk-marked-btn');
+  if(s) s.textContent = on?'★':'☆';
+  if(b) b.style.color = on?'var(--warning,#f59e0b)':'';
+}
+function toggleMarkedOnly(){
+  markedOnly=!markedOnly; _setMarkedBtn(markedOnly);
+  if(markedOnly) renderMarkedView(); else searchPackets();
+}
+function renderMarkedView(){
+  const rows=Object.values(getMarks()).sort((a,b)=>a.no-b.no);
+  document.getElementById('pk-more').style.display='none';
+  document.getElementById('pk-count').textContent = rows.length+' marked packet'+(rows.length===1?'':'s');
+  const tb=document.getElementById('pk-tbody');
+  if(!rows.length){ tb.innerHTML='<tr><td colspan="7"><div class="no-data"><p>No packets marked yet. Click the ☆ beside any packet to bookmark it for your report.</p></div></td></tr>'; return; }
+  tb.innerHTML = rows.map(p=>{
+    pkByNo[p.no]=p;
+    const c=pkColor(p);
+    const note = p.note? `<div style="font-size:10.5px;color:var(--warning,#f59e0b);margin-top:3px">📝 ${esc(p.note)}</div>`:'';
+    return `<tr style="cursor:pointer;background:${c.bg}" onclick="openPacket(${p.no})">
+      <td class="mono" style="color:var(--text-sub);border-left:3px solid ${c.fg}"><span class="pk-star on" data-no="${p.no}" onclick="toggleMark(event,${p.no})" title="Unmark">★</span>${p.no}</td>
+      <td class="mono" style="font-size:11px;color:var(--text-sub)">${esc((p.ts_str||'').slice(11,23))}</td>
+      <td class="ip-text">${esc(p.src||'–')}</td>
+      <td class="ip-text">${esc(p.dst||'–')}</td>
+      <td><span class="badge" style="background:${c.bg};color:${c.fg};border:1px solid ${c.fg}55">${esc(p.proto)}</span></td>
+      <td class="mono" style="color:var(--text-sub)">${p.length}</td>
+      <td style="color:var(--text-sub);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p.info)}">${esc(p.info)}${note}</td>
+    </tr>`;
+  }).join('');
+}
+function exportMarks(){
+  const rows=Object.values(getMarks()).sort((a,b)=>a.no-b.no);
+  if(!rows.length) return;
+  const payload={capture:(resultData&&resultData.meta&&resultData.meta.filename)||'', sha256:captureKey(),
+                 marked_count:rows.length, marked:rows, exported_at:new Date().toISOString()};
+  const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='packetiq_marked_packets.json'; document.body.appendChild(a); a.click();
+  a.remove(); URL.revokeObjectURL(a.href);
+}
 async function _fetchPackets(append){
   try{
     const r = await fetch('/api/packets/'+jobId+'?offset='+pkOffset+'&limit=200&q='+encodeURIComponent(pkQuery));
@@ -3215,6 +3347,7 @@ async function _fetchPackets(append){
     const total = (pkQuery? j.matched : (j.total||j.matched));
     document.getElementById('pk-count').textContent = pkOffset+' of '+(total!=null?total.toLocaleString():'?')+(pkQuery?' matching':'')+' packets';
     document.getElementById('pk-more').style.display = j.has_more ? 'inline-flex' : 'none';
+    markCountRefresh();
   }catch(e){
     document.getElementById('pk-tbody').innerHTML = '<tr><td colspan="7"><div class="no-data"><p>'+esc(e.message)+'</p></div></td></tr>';
   }
@@ -3248,9 +3381,11 @@ function renderPkLegend(){
     `<span style="display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:4px;background:${bg};border:1px solid ${fg}44;color:${fg}">${n}</span>`).join('');
 }
 function pkRow(p){
+  pkByNo[p.no]=p;
   const c = pkColor(p);
+  const mk=isMarked(p.no);
   return `<tr style="cursor:pointer;background:${c.bg}" onmouseover="this.style.filter='brightness(1.25)'" onmouseout="this.style.filter=''" onclick="openPacket(${p.no})">
-    <td class="mono" style="color:var(--text-sub);border-left:3px solid ${c.fg}">${p.no}</td>
+    <td class="mono" style="color:var(--text-sub);border-left:3px solid ${c.fg}"><span class="pk-star${mk?' on':''}" data-no="${p.no}" onclick="toggleMark(event,${p.no})" title="Mark / bookmark this packet">${mk?'★':'☆'}</span>${p.no}</td>
     <td class="mono" style="font-size:11px;color:var(--text-sub)">${esc((p.ts_str||'').slice(11,23))}</td>
     <td class="ip-text">${esc(p.src||'–')}</td>
     <td class="ip-text">${esc(p.dst||'–')}</td>
@@ -3261,6 +3396,7 @@ function pkRow(p){
 }
 async function openPacket(no){
   pkCurrent = no;
+  reflectDrawerMark();
   document.getElementById('pkt-drawer-overlay').style.display='block';
   document.getElementById('pkt-title').textContent = 'Packet #'+no;
   document.getElementById('pkt-summary').textContent = 'Loading…';

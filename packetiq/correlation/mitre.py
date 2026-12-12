@@ -90,6 +90,12 @@ EVENT_TYPE_TECHNIQUES: dict[str, list[MitreTechnique]] = {
         MitreTechnique("TA0011", "Command and Control", "T1573",     "Encrypted Channel"),
     ],
 
+    EventType.RAT_C2: [
+        MitreTechnique("TA0011", "Command and Control", "T1219",     "Remote Access Software"),
+        MitreTechnique("TA0011", "Command and Control", "T1071",     "Application Layer Protocol"),
+        MitreTechnique("TA0011", "Command and Control", "T1105",     "Ingress Tool Transfer"),
+    ],
+
     EventType.JA3_ANOMALY: [
         MitreTechnique("TA0011", "Command and Control", "T1573",     "Encrypted Channel"),
         MitreTechnique("TA0011", "Command and Control", "T1573.002", "Asymmetric Cryptography"),
@@ -211,6 +217,7 @@ EVENT_TYPE_KILL_CHAIN: dict[str, str] = {
     EventType.ICMP_TUNNELING:      "Actions on Objectives",
     EventType.PROTOCOL_MISUSE:     "Delivery",
     EventType.C2_BEACON:           "Command & Control",
+    EventType.RAT_C2:              "Command & Control",
     EventType.JA3_ANOMALY:         "Command & Control",
     EventType.IOC_MATCH:           "Command & Control",
     EventType.MALICIOUS_FILE:      "Installation",

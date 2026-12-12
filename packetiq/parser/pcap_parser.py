@@ -56,6 +56,8 @@ class RawPacketRecord:
     tcp_flags: str | None = None # e.g. "SA", "F", "R"
     tcp_seq: int | None = None
     tcp_ack: int | None = None
+    tcp_window: int | None = None   # advertised receive window (SYN stack signal)
+    tcp_opts: str | None = None     # p0f-style option layout, e.g. "M1460,S,T,N,W8"
     payload_size: int = 0
 
     # Layer-2 ARP (host discovery / spoofing signals — populated only for ARP)
@@ -213,6 +215,8 @@ class PCAPParser:
                 record.tcp_flags = self._decode_tcp_flags(tcp.flags)
                 record.tcp_seq   = tcp.seq
                 record.tcp_ack   = tcp.ack
+                record.tcp_window = int(tcp.window)
+                record.tcp_opts  = self._decode_tcp_options(tcp.options)
                 record.protocol  = "TCP"
                 record.service   = self._infer_service(tcp.sport, tcp.dport)
                 pl = bytes(tcp.payload)          # build once, not twice
@@ -489,6 +493,39 @@ class PCAPParser:
         }
         raw = str(flags)
         return "".join(flag_map.get(c, c) for c in raw if c in flag_map) or raw
+
+    @staticmethod
+    def _decode_tcp_options(options) -> str | None:
+        """p0f-style compact layout of a segment's TCP options, in wire order.
+
+        MSS and Window-Scale keep their value — the two fields that vary most by
+        stack — and the rest are recorded by presence. The order itself is the
+        signal: Linux, Windows and macOS each lay the SYN options out differently.
+        Returns None when the segment carries no options.
+        """
+        if not options:
+            return None
+        parts: list[str] = []
+        for opt in options:
+            name = str(opt[0]) if isinstance(opt, (tuple, list)) else str(opt)
+            val = opt[1] if isinstance(opt, (tuple, list)) and len(opt) > 1 else None
+            if name == "MSS":
+                parts.append(f"M{int(val)}" if isinstance(val, int) else "M")
+            elif name == "WScale":
+                parts.append(f"W{int(val)}" if isinstance(val, int) else "W")
+            elif name == "SAckOK":
+                parts.append("S")
+            elif name == "SAck":
+                parts.append("K")
+            elif name == "Timestamp":
+                parts.append("T")
+            elif name == "NOP":
+                parts.append("N")
+            elif name == "EOL":
+                parts.append("E")
+            else:
+                parts.append(name[:3] or "?")
+        return ",".join(parts) or None
 
     @staticmethod
     def _norm_mac(mac) -> str | None:

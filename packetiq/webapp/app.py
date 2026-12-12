@@ -245,12 +245,15 @@ def _ser_tl(e) -> dict:
 
 def _ser_fp(f) -> dict:
     return {
-        "src_ip":       f.src_ip,
-        "os_guess":     f.os_guess,
-        "observed_ttl": f.observed_ttl,
-        "initial_ttl":  f.initial_ttl,
-        "hops":         f.hops,
-        "is_external":  f.is_external,
+        "src_ip":        f.src_ip,
+        "os_guess":      f.os_guess,
+        "observed_ttl":  f.observed_ttl,
+        "initial_ttl":   f.initial_ttl,
+        "hops":          f.hops,
+        "is_external":   f.is_external,
+        "tcp_window":    getattr(f, "tcp_window", None),
+        "mss":           getattr(f, "mss", None),
+        "tcp_signature": getattr(f, "tcp_signature", None),
     }
 
 
@@ -3257,6 +3260,29 @@ def create_app() -> FastAPI:
             meta_total = _jobs[job_id]["result"].get("meta", {}).get("total_packets")
         return {"packets": rows, "offset": offset, "limit": limit,
                 "matched": matched, "total": meta_total, "has_more": has_more}
+
+    @app.get("/api/packets/{job_id}/plot")
+    async def packets_plot(job_id: str, q: str = ""):
+        """Field-value plots over every packet (optionally the search-filtered set):
+        throughput over time, packet-size distribution, DNS query-length distribution.
+        The heavy lifting is the pure `inspect.build_plot_data`, so this stays thin."""
+        paths = _job_pcap_paths(job_id)
+        if not paths:
+            raise HTTPException(410, "The capture for this job is no longer available.")
+        from packetiq.inspect import build_plot_data, dns_qname_len, matches, summarize
+
+        def _collect():
+            rows = []
+            for idx, pkt in _iter_packets(paths):
+                s = summarize(pkt, idx)
+                if q and not matches(s, q):
+                    continue
+                rows.append((s.get("time") or 0.0, s.get("length") or 0, dns_qname_len(pkt)))
+            return build_plot_data(rows)
+
+        loop = asyncio.get_event_loop()
+        data = await loop.run_in_executor(None, _collect)
+        return {"job_id": job_id, **data}
 
     @app.get("/api/packets/{job_id}/{index}")
     async def packet_detail(job_id: str, index: int):

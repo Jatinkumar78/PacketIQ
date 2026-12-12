@@ -721,3 +721,70 @@ def matches(summary: dict, q: str) -> bool:
 
     # A packet matches when ANY OR-group has ALL its AND-terms satisfied.
     return any(all(_ok(*term) for term in group) for group in groups)
+
+
+# ── Field-value plots (Wireshark-style IO graph + distributions) ───────────────
+def dns_qname_len(pkt) -> int | None:
+    """Length of a DNS packet's first query name, for field-value plots. Returns
+    None when the packet is not DNS or carries no question — long query names are
+    the classic DNS-tunnelling tell, so this is worth graphing on its own."""
+    try:
+        from scapy.layers.dns import DNS
+        if not pkt.haslayer(DNS):
+            return None
+        q = dns_first_question(pkt[DNS])
+        if q is None:
+            return None
+        name = q.qname.decode("latin-1", "replace").rstrip(".")
+        return len(name)
+    except Exception:
+        return None
+
+
+# Fixed, meaningful bins so a plot of one capture is comparable with the next.
+_SIZE_BINS = [(0, 99), (100, 299), (300, 599), (600, 1199), (1200, 1513), (1514, 1 << 30)]
+_SIZE_LABELS = ["0-99", "100-299", "300-599", "600-1199", "1200-1513", "1514+"]
+_QLEN_BINS = [(0, 15), (16, 30), (31, 50), (51, 100), (101, 1 << 30)]
+_QLEN_LABELS = ["0-15", "16-30", "31-50", "51-100", "100+"]
+_PLOT_TIME_BUCKETS = 60
+
+
+def _histogram(values: list, bins: list, labels: list) -> list:
+    counts = [0] * len(bins)
+    for v in values:
+        for i, (lo, hi) in enumerate(bins):
+            if lo <= v <= hi:
+                counts[i] += 1
+                break
+    return [{"x": lab, "count": c} for lab, c in zip(labels, counts, strict=False)]
+
+
+def build_plot_data(rows: list) -> dict:
+    """Aggregate per-packet ``(time, length, dns_qlen|None)`` tuples into the three
+    field-value plots the inspector draws: throughput over capture time, the
+    packet-size distribution, and the DNS query-length distribution. Pure and
+    deterministic — every number is a straight count of the packets handed in."""
+    if not rows:
+        return {"total": 0, "bucket_secs": 0.0, "throughput": [],
+                "size_hist": [], "dns_qlen_hist": []}
+
+    times = [t for t, _ln, _q in rows if t]
+    span = (max(times) - min(times)) if times else 0.0
+    t0 = min(times) if times else 0.0
+    bucket_secs = max(1.0, span / _PLOT_TIME_BUCKETS) if span > 0 else 1.0
+
+    tput: dict = {}
+    for t, ln, _q in rows:
+        b = int((t - t0) / bucket_secs) if (t and span > 0) else 0
+        slot = tput.setdefault(b, [0, 0])
+        slot[0] += 1
+        slot[1] += ln or 0
+    throughput = [{"t": round(b * bucket_secs, 3), "packets": v[0], "bytes": v[1]}
+                  for b, v in sorted(tput.items())]
+
+    size_hist = _histogram([ln or 0 for _t, ln, _q in rows], _SIZE_BINS, _SIZE_LABELS)
+    qlens = [q for _t, _ln, q in rows if q is not None]
+    dns_qlen_hist = _histogram(qlens, _QLEN_BINS, _QLEN_LABELS) if qlens else []
+
+    return {"total": len(rows), "bucket_secs": round(bucket_secs, 3),
+            "throughput": throughput, "size_hist": size_hist, "dns_qlen_hist": dns_qlen_hist}

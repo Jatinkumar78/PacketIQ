@@ -140,3 +140,11 @@ def test_quoted_phrase_and_curly_quotes():
     assert not matches(_HTTP, '"GET /secret"')
     assert matches(_HTTP, "“GET /admin”")   # curly quotes accepted
     assert matches(_HTTP, "‘GET /admin’")   # curly single quotes
+
+
+def test_operators_only_query_is_no_filter():
+    # A filter that is only operators (no search terms) matches everything,
+    # rather than rejecting every packet.
+    assert matches(_HTTP, "and")
+    assert matches(_ARP, "or")
+    assert matches(_DNS, "and or not")
