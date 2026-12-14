@@ -477,6 +477,7 @@ def analyze(pcap_file: str, top: int, full: bool, alert: bool, alert_threshold: 
         _print_offline_recovery(_rec)
     _print_host_identity(result)
     _print_file_transfers(result)
+    _print_reconstruction(result)
     _print_domain_resolutions(result, events)
     _print_credential_exposure(result)
 
@@ -1059,6 +1060,16 @@ def analyze(pcap_file: str, top: int, full: bool, alert: bool, alert_threshold: 
             top_attacker=(risk.top_sources[0] if risk.top_sources else ""),
         )
 
+    # ── Evidence store (3.0, additive, best-effort) ────────────────────
+    with contextlib.suppress(Exception):
+        from packetiq import __version__
+        from packetiq.persistence import persist_analysis
+        persist_analysis(
+            result, events, chains, risk,
+            source_filename=pcap_path.name,
+            engine_version=__version__,
+        )
+
     # ── Done ──────────────────────────────────────────────────────────
     ui.print_divider()
     ui.print_status(
@@ -1181,6 +1192,30 @@ def _print_file_transfers(result) -> None:
         if f.get("malicious") and f.get("malware_label"):
             src_note = f" ({f['malware_source']})" if f.get("malware_source") else ""
             ui.print_status(f"    verdict {f['malware_label']}{src_note}", "error")
+
+
+def _print_reconstruction(result) -> None:
+    """Visible panel: how completely PacketIQ rebuilt the transferred objects — a count
+    of COMPLETE vs PARTIAL carved files, plus reassembled-but-unidentified streams
+    (UNSUPPORTED) and flows skipped at the reassembly cap. Reads `result.reconstruction`,
+    the same summary the web result carries. Prints nothing when nothing was carved."""
+    recon = getattr(result, "reconstruction", None) or {}
+    objects = recon.get("objects") or []
+    counts = recon.get("counts") or {}
+    unsupported = int(recon.get("unsupported_streams", 0) or 0)
+    skipped = int(recon.get("skipped_flows", 0) or 0)
+    if not objects and not unsupported and not skipped:
+        return
+
+    ui.print_section("RECONSTRUCTION", "how completely transferred objects were rebuilt")
+    ui.print_status(
+        f"{len(objects)} file(s) reconstructed — "
+        f"{counts.get('COMPLETE', 0)} complete, {counts.get('PARTIAL', 0)} partial", "info")
+    if unsupported:
+        ui.print_status(f"{unsupported} reassembled stream(s) of unrecognised content "
+                        f"(unsupported)", "warn")
+    if skipped:
+        ui.print_status(f"{skipped} flow(s) skipped at the reassembly cap", "warn")
 
 
 def _print_domain_resolutions(result, events) -> None:
@@ -1423,6 +1458,7 @@ def chat(pcap_file: str, provider: str, model: str, do_crack: bool, wordlist: st
         _print_offline_recovery(rec)
     _print_host_identity(result)
     _print_file_transfers(result)
+    _print_reconstruction(result)
     _print_domain_resolutions(result, events)
     _print_credential_exposure(result)
 

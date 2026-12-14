@@ -29,6 +29,11 @@ def test_each_test_gets_its_own_history_database(tmp_path):
     assert os.environ["PACKETIQ_DB"] == str(tmp_path / "history.db")
 
 
+def test_each_test_gets_its_own_evidence_store(tmp_path):
+    """`isolate_evidence_store`: no test writes into the developer's evidence store."""
+    assert os.environ["PACKETIQ_EVIDENCE_DB"] == str(tmp_path / "evidence.db")
+
+
 def test_an_outbound_connection_is_refused():
     """`no_network`: no credential source, no provider probe, no real request."""
     with pytest.raises(AssertionError, match="network connection"):

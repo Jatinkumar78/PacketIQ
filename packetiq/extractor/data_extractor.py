@@ -179,6 +179,10 @@ class ExtractionResult:
     # file was transferred in the clear.
     file_transfers: dict = field(default_factory=dict)
 
+    # Reconstruction-engine summary (PacketIQ 3.0 PRE): classified objects, counts
+    # per COMPLETE/PARTIAL/ENCRYPTED/UNSUPPORTED/FAILED, and the aggregate figures.
+    reconstruction: dict = field(default_factory=dict)
+
     # User display names from SAMR QueryUserInfo responses: {samaccountname ->
     # full name}, e.g. {"gmcdowell": "Gabriel McDowell"}. The answer to "the full
     # name of the user". Empty when the capture carries no SAMR user info.

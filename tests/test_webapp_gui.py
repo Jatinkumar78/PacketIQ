@@ -234,6 +234,7 @@ def test_packet_stream_endpoint(client, tmp_path):
     assert s["server"] == f"{b}:80"
     assert s["c2s_bytes"] > 0 and s["s2c_bytes"] > 0
     assert s["packets"] == 2                                 # two payload-bearing segments
+    assert s["reconstruction_status"] == "COMPLETE"          # cleartext, whole conversation
     joined = "".join(c["text"] for c in s["chunks"])
     assert "GET /secret.txt" in joined
     assert "TOP-SECRET-PAYLOAD" in joined

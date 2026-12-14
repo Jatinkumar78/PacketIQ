@@ -3,6 +3,71 @@
 All notable changes to PacketIQ are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+Work towards PacketIQ 3.0, built additively: these phases change nothing about
+how analysis runs — `analyze`, `report` and the web app behave exactly as in
+2.0.0 — they add a persistent evidence store and a reconstruction-status layer
+on top of the existing in-memory results.
+
+### Added — evidence store (3.0 Phase 1)
+
+- **Local-first persistence layer** (`packetiq/persistence/`): SQLite via
+  SQLAlchemy 2.x, storing the full results of an analysis (the analysis summary,
+  every detection event with its evidence, every attack chain with its event
+  links and MITRE/kill-chain intel, carved files with their MD5/SHA-1/SHA-256,
+  and the observed IP/file entities). The database lives at
+  `$PACKETIQ_EVIDENCE_DB`, else `~/.packetiq/evidence.db`; it is written
+  best-effort at the end of an analysis so a storage problem can never fail the
+  analysis, and the analysis path itself remains in-memory and unchanged.
+- **Dependency-free migration runner** keyed on SQLite's `PRAGMA user_version`
+  (no Alembic), so the schema can evolve across the remaining 3.0 phases.
+- **Read-only API**: `GET /api/evidence-store/analyses` and
+  `GET /api/evidence-store/analyses/{id}`.
+- `sqlalchemy>=2.0.0` added to runtime dependencies (kept in lockstep across
+  `pyproject.toml` and `requirements.txt`).
+- An eighth autouse test guard, `isolate_evidence_store`, gives every test its
+  own evidence database — coverage stays a property of the suite, not the host.
+
+### Added — reconstruction engine (3.0 Phase 2)
+
+- **Reconstruction layer** (`packetiq/reconstruction/`): a small, pure module
+  that assigns every reconstructed object a status —
+  `COMPLETE` / `PARTIAL` / `ENCRYPTED` / `UNSUPPORTED` / `FAILED` — derived only
+  from signals PacketIQ already extracts, never guessed.
+- **Carved files now carry a real reconstruction status.** A download is
+  `PARTIAL` when the bytes carved fall short of the HTTP `Content-Length` the
+  server declared, or when the per-flow reassembly cap was reached with no
+  declared length to confirm completeness; otherwise `COMPLETE`. This is
+  persisted to `evidence_file.reconstruction_status` (previously always
+  `COMPLETE`).
+- **Follow Stream reports a status.** `GET /api/packets/{job}/stream` now returns
+  `reconstruction_status` for the conversation: `ENCRYPTED` when its first bytes
+  are a TLS record (content out of reach without keys), `PARTIAL` when the
+  reassembly was truncated, `FAILED` when there is nothing to show, else
+  `COMPLETE`.
+- **Per-analysis summary** on `result.reconstruction` (also on the web result and
+  the evidence-store detail): a count per status, plus the aggregates the carver
+  already tracks — reassembled-but-unidentified streams (`UNSUPPORTED`) and flows
+  skipped at the flow cap. Shown as a CLI `RECONSTRUCTION` panel.
+- No new dependency, no new PCAP pass and no schema migration: the summary rides
+  the one carve the file carver already performs.
+
+### Notes / known limitations
+
+- Carved files now carry a real `COMPLETE` / `PARTIAL` reconstruction status
+  (Phase 2). `ENCRYPTED` / `FAILED` are produced by the on-demand Follow-Stream
+  classifier, not the whole-capture file pass, so a stored file summary shows
+  only `COMPLETE` / `PARTIAL` / `UNSUPPORTED`. The `evidence_relationship` table
+  is still defined-but-unpopulated (the investigation graph, Phase 5).
+- Both the CLI `analyze` command and the web analyze flow persist to the store;
+  the `zeek` / `netflow` input adapters and live capture do not yet.
+- The offline install bundle (`vendor/wheels/`) must be regenerated to include
+  SQLAlchemy before an air-gapped 3.0 install will resolve; online installs are
+  unaffected.
+
+See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the full phase plan.
+
 ## [2.0.0] — 2026-12-09
 
 A major feature release. The detector set grew from the **18** event types of 1.1.0 to

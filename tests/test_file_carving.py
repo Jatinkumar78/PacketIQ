@@ -618,3 +618,53 @@ def test_summary_orders_malicious_first_then_executables(monkeypatch):
     files = acc.summary()["files"]
     assert [f["malicious"] for f in files] == [True, False]
     assert files[1]["content_type"] == ""          # FTP-DATA has no HTTP headers
+
+
+# ── reconstruction completeness signals (3.0 PRE) ─────────────────────────────
+def _http_response_declaring(body: bytes, declared: int) -> bytes:
+    return (b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+            b"Content-Length: " + str(declared).encode() + b"\r\n\r\n" + body)
+
+
+def _carve_acc(data, **kw) -> "file_carver.FileCarverAccumulator":
+    acc = file_carver.FileCarverAccumulator()
+    _feed_stream(acc, data, **kw)
+    acc.finalize()
+    return acc
+
+
+def test_a_complete_download_carries_its_declared_length_and_is_complete():
+    from packetiq.reconstruction import ReconstructionStatus, classify_file
+
+    f = _carve_acc(_http_response(PE_FILE)).summary()["files"][0]
+    assert f["declared_length"] == f["size"] == len(PE_FILE)
+    assert f["capped"] is False
+    assert classify_file(f) is ReconstructionStatus.COMPLETE
+
+
+def test_a_download_shorter_than_content_length_is_partial():
+    from packetiq.reconstruction import ReconstructionStatus, classify_file
+
+    # The server promised far more than it sent — a truncated download, the exact
+    # case the reconstruction status exists to surface.
+    f = _carve_acc(_http_response_declaring(PE_FILE, len(PE_FILE) + 500_000)).summary()["files"][0]
+    assert f["declared_length"] == len(PE_FILE) + 500_000
+    assert f["size"] == len(PE_FILE)
+    assert classify_file(f) is ReconstructionStatus.PARTIAL
+
+
+def test_a_reassembled_but_unidentifiable_stream_is_counted_not_carved():
+    # 70 bytes of content with no known file magic: reassembled, but no parser
+    # recognises it → UNSUPPORTED, counted on `unidentified`, carved into no file.
+    summary = _carve_acc(_http_response_declaring(b"Q" * 70, 70)).summary()
+    assert summary["files"] == []
+    assert summary["unidentified"] == 1
+
+
+def test_response_content_length_reads_every_shape():
+    f = file_carver._response_content_length
+    assert f(b"HTTP/1.1 200 OK\r\nContent-Length: 123\r\n\r\nbody") == 123
+    assert f(b"HTTP/1.1 200 OK\r\nContent-Length: 5") == 5          # no header terminator
+    assert f(b"HTTP/1.1 200 OK\r\nContent-Length: xx\r\n\r\n") is None  # non-numeric
+    assert f(b"HTTP/1.1 200 OK\r\n\r\nbody") is None                # no Content-Length
+    assert f(b"MZ\x90\x90 not http at all") is None                 # not HTTP

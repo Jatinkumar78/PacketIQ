@@ -110,6 +110,9 @@ class FileCarverAccumulator:
         self.sizes: dict[tuple, int] = defaultdict(int)
         self.meta: dict[tuple, dict] = {}
         self.skipped_flows = 0
+        # Reassembled streams whose content no parser recognised → UNSUPPORTED in
+        # the reconstruction summary. Counted here, not carved into a file record.
+        self.unidentified = 0
         # Server endpoints (ip, port) seen speaking HTTP, learned from request and
         # response framing, so a download on ANY port is reassembled — not only the
         # well-known ones a static list would allow.
@@ -169,7 +172,8 @@ class FileCarverAccumulator:
         """Structured inventory of the carved files for the copilot and the panels:
         each file's name, URL, type, size, hashes and who downloaded it from where.
         Shares one carve with `finalize()`, so the events and the inventory agree."""
-        return {"files": self._ensure_carved()[0], "skipped_flows": self.skipped_flows}
+        return {"files": self._ensure_carved()[0], "skipped_flows": self.skipped_flows,
+                "unidentified": self.unidentified}
 
     def _ensure_carved(self) -> tuple[list, list]:
         if self._carved is not None:
@@ -217,6 +221,7 @@ class FileCarverAccumulator:
 
             ftype, is_exe = _identify(body)
             if ftype is None:
+                self.unidentified += 1   # reassembled bytes we cannot identify
                 continue
 
             hashes = _file_hashes(body)
@@ -229,6 +234,10 @@ class FileCarverAccumulator:
             client = dst   # server is src here (download direction)
             req = self.requests.get(key) or {}
             ctype = _response_content_type(stream) if is_http else ""
+            # Completeness signals for the reconstruction layer: the length the
+            # server declared (if any) and whether this flow hit the reassembly cap.
+            declared_length = _response_content_length(stream) if is_http else None
+            capped = self.sizes.get(key, 0) >= _MAX_STREAM_BYTES
             artifacts = _file_artifacts(body, ftype)
 
             records.append({
@@ -241,6 +250,8 @@ class FileCarverAccumulator:
                 "server": src,
                 "server_port": sport,
                 "content_type": ctype,
+                "declared_length": declared_length,
+                "capped": capped,
                 "first_seen": ts,
                 "first_seen_utc": _utc(ts),
                 "malicious": bool(rep),
@@ -358,6 +369,24 @@ def _response_content_type(stream: bytes) -> str:
     head = stream[:sep] if sep != -1 else stream[:4096]
     m = _CTYPE_RE.search(head)
     return m.group(1).decode("latin-1", "replace").strip() if m else ""
+
+
+def _response_content_length(stream: bytes) -> int | None:
+    """The byte count the first HTTP response declared in ``Content-Length``, or
+    ``None`` when the stream is not HTTP or declared no length. The reconstruction
+    layer compares it against the bytes actually carved to tell a complete download
+    from a truncated one."""
+    if not stream.startswith(b"HTTP/"):
+        return None
+    sep = stream.find(b"\r\n\r\n")
+    head = (stream[:sep] if sep != -1 else stream).lower()
+    idx = head.find(b"content-length:")
+    if idx == -1:
+        return None
+    try:
+        return int(head[idx + 15:].split(b"\r\n", 1)[0].strip())
+    except ValueError:
+        return None
 
 
 def _utc(ts: float) -> str:

@@ -232,6 +232,10 @@ class DetectionEngine:
                 # answers a file-hash question as fact and the panels list the same
                 # files. Shares the one carve `finalize()` already ran.
                 result.file_transfers = carver_acc.summary()
+                # Reconstruction summary (3.0 PRE v1): classify each carved file
+                # COMPLETE/PARTIAL and count unidentified streams, from that one carve.
+                from packetiq.reconstruction import build_reconstruction
+                result.reconstruction = build_reconstruction(result.file_transfers)
 
         # ── Threat-intel enrichment (real OSINT feeds) ───────────────────
         _step("ioc_enrichment")

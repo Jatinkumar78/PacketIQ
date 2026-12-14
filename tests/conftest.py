@@ -83,6 +83,25 @@ def isolate_analysis_history(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolate_evidence_store(tmp_path, monkeypatch):
+    """Give every test its own 3.0 evidence-store database.
+
+    ``packetiq.persistence`` falls back to ``~/.packetiq/evidence.db`` exactly as
+    the analysis-history summary does, so without this an analysis test would write
+    into the developer's real store and make coverage depend on what earlier runs
+    left behind — the same trap ``isolate_analysis_history`` closes one layer up.
+    The persistence layer caches one engine per process, so that cache is dropped
+    here too; tests that pass their own engine are unaffected.
+    """
+    monkeypatch.setenv("PACKETIQ_EVIDENCE_DB", str(tmp_path / "evidence.db"))
+    from packetiq.persistence.database import reset_engine
+
+    reset_engine()
+    yield
+    reset_engine()
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     """Turn any use of a network service into a failed test.
 

@@ -1,0 +1,54 @@
+"""
+A minimal, dependency-free migration runner for the evidence store.
+
+SQLite's ``PRAGMA user_version`` records the applied schema version. Each entry
+in :data:`MIGRATIONS` upgrades the schema by exactly one version; a later 3.0
+phase adds a column or table by appending a new callable. This keeps migrations
+fully testable and adds no Alembic dependency (which would also drag large,
+hard-to-cover generated boilerplate into a package the gate measures at 100 %).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from sqlalchemy.engine import Connection, Engine
+
+from packetiq.persistence.models import Base
+
+
+def _user_version(conn: Connection) -> int:
+    """Read SQLite's ``PRAGMA user_version`` (0 on a fresh database)."""
+    return conn.exec_driver_sql("PRAGMA user_version").scalar() or 0
+
+
+def _set_user_version(conn: Connection, version: int) -> None:
+    # PRAGMA values cannot be bound parameters, so the (int-coerced) version is
+    # interpolated. It never comes from user input.
+    conn.exec_driver_sql(f"PRAGMA user_version = {int(version)}")
+
+
+def _m0001_initial(conn: Connection) -> None:
+    """v1 — create the full Phase 1 evidence schema."""
+    Base.metadata.create_all(bind=conn)
+
+
+# Ordered: index ``i`` upgrades version ``i`` to version ``i + 1``.
+MIGRATIONS: list[Callable[[Connection], None]] = [_m0001_initial]
+
+#: The schema version a fully-migrated database reports.
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+def migrate(engine: Engine) -> int:
+    """Bring ``engine``'s database up to :data:`SCHEMA_VERSION`.
+
+    Idempotent and cheap: an already-current database applies nothing. Returns
+    the resulting schema version.
+    """
+    with engine.begin() as conn:
+        version = _user_version(conn)
+        for index in range(version, len(MIGRATIONS)):
+            MIGRATIONS[index](conn)
+            _set_user_version(conn, index + 1)
+    return len(MIGRATIONS)

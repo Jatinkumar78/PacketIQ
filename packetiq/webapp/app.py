@@ -773,6 +773,19 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
             top_attacker=(risk.top_sources[0] if risk.top_sources else ""),
         )
 
+    # 3.0 evidence store (additive): record the full events/chains/files/entities
+    # into the local SQLite schema. Best-effort, exactly like the summary above —
+    # a storage problem must never fail an analysis.
+    with contextlib.suppress(Exception):
+        from packetiq import __version__
+        from packetiq.persistence import persist_analysis
+        persist_analysis(
+            result, events, chains, risk,
+            source_filename=fname,
+            source_sha256=file_meta.get("sha256", ""),
+            engine_version=__version__,
+        )
+
     _p("finalize", 99, "Finalising results…")
     dur = max(0.0, result.capture_end - result.capture_start)
     dns_counts: dict = {}
@@ -864,6 +877,9 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
         # MD5/SHA-1/SHA-256), so the web copilot and Files panel can answer "the
         # SHA-256 of the EXE from host:port" exactly as the CLI copilot does.
         "file_transfers": getattr(result, "file_transfers", {}) or {},
+        # Reconstruction-engine summary (3.0 PRE): per-object COMPLETE/PARTIAL status
+        # and the UNSUPPORTED/skipped aggregates, so a reader can gauge capture fidelity.
+        "reconstruction": getattr(result, "reconstruction", {}) or {},
         "ip_to_mac":     dict(getattr(result, "ip_to_mac", {}) or {}),
         "mac_to_ips":    {m: sorted(ips) for m, ips in (getattr(result, "mac_to_ips", {}) or {}).items()},
         "dns_queries":   _dns_query_names(result),
@@ -3231,6 +3247,20 @@ def create_app() -> FastAPI:
         from packetiq.storage import delete
         return {"deleted": delete(analysis_id)}
 
+    # ── Evidence store (3.0 persisted analyses — read-only) ─────────────
+    @app.get("/api/evidence-store/analyses")
+    async def evidence_store_analyses(limit: int = 50):
+        from packetiq.persistence import list_analyses
+        return {"analyses": list_analyses(limit)}
+
+    @app.get("/api/evidence-store/analyses/{analysis_id}")
+    async def evidence_store_analysis(analysis_id: str):
+        from packetiq.persistence import get_analysis
+        data = get_analysis(analysis_id)
+        if data is None:
+            raise HTTPException(404, "Analysis not found in the evidence store.")
+        return data
+
     # ── Packet browser (every packet, search, drill-down) ───────────────
     @app.get("/api/packets/{job_id}")
     async def packets_list(job_id: str, offset: int = 0, limit: int = 200, q: str = ""):
@@ -3298,6 +3328,10 @@ def create_app() -> FastAPI:
         view = await loop.run_in_executor(None, lambda: follow_stream(_iter_packets(paths), index))
         if view is None:
             raise HTTPException(404, "That packet is not part of a TCP or UDP stream.")
+        # Reconstruction status for this conversation (3.0 PRE): COMPLETE, PARTIAL
+        # (truncated), ENCRYPTED (TLS — content out of reach), or FAILED (nothing to show).
+        from packetiq.reconstruction import classify_stream
+        view["reconstruction_status"] = classify_stream(view).value
         return {"job_id": job_id, **view}
 
     @app.get("/api/packets/{job_id}/{index}")

@@ -22,3 +22,4 @@ google-genai>=1.0.0
 groq>=0.11.0
 cryptography>=50.0.0         # 44.0.1 itself carries 10 advisories; 50.0.0 is clean
 reportlab>=4.0.0            # professional PDF SOC reports (offline, pure-Python)
+sqlalchemy>=2.0.0          # evidence store ORM + migrations (3.0); 2.0 is the modern API baseline, no open advisories
