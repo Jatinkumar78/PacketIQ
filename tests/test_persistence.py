@@ -79,11 +79,17 @@ def test_event_and_entity_rows_dedupe_and_skip_blanks():
     assert rows[1]["dst_ip"] == ""
 
     ft = {"files": [{"sha256": "deadbeef", "name": "e.exe", "size": 4, "file_type": "PE",
-                     "malware_label": "", "is_executable": True}]}
-    entities = serializers.entity_rows([e1, e2], ft)
+                     "malware_label": "", "is_executable": True, "server": "2.2.2.2"}]}
+    result = types.SimpleNamespace(file_transfers=ft, dns_resolutions={}, winrm={},
+                                   kerberos={}, host_names={}, threat_intel={})
+    entities, relationships = serializers.graph_rows(result, [e1, e2], [])
     values = sorted((en["entity_type"], en["value"]) for en in entities)
     assert values == [("file", "deadbeef"), ("ip", "1.1.1.1"), ("ip", "2.2.2.2")]
     assert all(en["observed"] for en in entities)
+    # The scan is an inferred (attacked) edge; the file 2.2.2.2 served is an observed one.
+    rels = {(r["rel_type"], r["observed"]) for r in relationships}
+    assert ("attacked", False) in rels
+    assert ("served_file", True) in rels
 
 
 def test_chain_rows_flatten_sets_and_techniques():
@@ -132,11 +138,28 @@ def test_get_engine_is_cached_and_reset(monkeypatch, tmp_path):
 
 def test_migrate_is_idempotent_and_sets_user_version():
     eng = make_engine(":memory:")
-    assert migrate(eng) == 1          # fresh db: user_version 0 -> applies
-    assert migrate(eng) == 1          # already current: applies nothing
+    assert migrate(eng) == 2          # fresh db: user_version 0 -> applies all
+    assert migrate(eng) == 2          # already current: applies nothing
     with eng.connect() as conn:
-        assert conn.exec_driver_sql("PRAGMA user_version").scalar() == 1
-    assert SCHEMA_VERSION == 1
+        assert conn.exec_driver_sql("PRAGMA user_version").scalar() == 2
+    assert SCHEMA_VERSION == 2
+
+
+def test_v2_adds_the_forensics_column_to_a_legacy_v1_database():
+    """A database first created under v1 (no forensics column) upgrades cleanly: the
+    v2 migration adds the column instead of failing on a fresh create_all."""
+    from packetiq.persistence.migrations import _has_column
+
+    eng = make_engine(":memory:")
+    with eng.begin() as conn:
+        # a minimal v1-era evidence_file, missing the Phase 3 column
+        conn.exec_driver_sql(
+            "CREATE TABLE evidence_file (id INTEGER PRIMARY KEY, analysis_id TEXT)")
+        conn.exec_driver_sql("PRAGMA user_version = 1")
+        assert _has_column(conn, "evidence_file", "forensics") is False
+    assert migrate(eng) == 2
+    with eng.connect() as conn:
+        assert _has_column(conn, "evidence_file", "forensics") is True
 
 
 # ── Repository round-trip ───────────────────────────────────────────────────────
@@ -162,6 +185,8 @@ def _synthetic():
             "server": "45.33.32.156", "server_port": 80, "content_type": "application/octet-stream",
             "first_seen": 1.5, "md5": "m", "sha1": "s1", "sha256": "abc123",
             "malicious": True, "malware_label": "Trojan", "malware_source": "MalwareBazaar",
+            "forensics": {"entropy": 7.5, "mime_type": "application/octet-stream",
+                          "flags": ["high entropy — likely packed, encrypted or compressed"]},
         }], "skipped_flows": []},
     )
     risk = types.SimpleNamespace(score=87, tier="HIGH", top_sources=["45.33.32.156"])
@@ -190,9 +215,20 @@ def test_round_trip_synthetic_covers_every_table(tmp_path):
     # the stored record is self-describing about reconstruction fidelity
     assert detail["reconstruction"]["counts"]["COMPLETE"] == 1
     assert detail["reconstruction"]["counts"]["PARTIAL"] == 0
+    # file forensics round-trips through the evidence store (Phase 3)
+    assert detail["files"][0]["forensics"]["entropy"] == 7.5
+    assert detail["files"][0]["forensics"]["flags"]
     # entities: the two IPs plus the carved file
     kinds = sorted((en["entity_type"], en["value"]) for en in detail["entities"])
     assert kinds == [("file", "abc123"), ("ip", "192.168.1.50"), ("ip", "45.33.32.156")]
+    # relationships (Phase 5): the inferred attack edge plus the two observed file edges,
+    # each resolving to a real entity id with its provenance preserved.
+    ent = {en["id"]: (en["entity_type"], en["value"]) for en in detail["entities"]}
+    rels = {(ent[r["src_entity_id"]], ent[r["dst_entity_id"]], r["rel_type"], r["observed"])
+            for r in detail["relationships"]}
+    assert (("ip", "45.33.32.156"), ("ip", "192.168.1.50"), "attacked", False) in rels
+    assert (("ip", "45.33.32.156"), ("file", "abc123"), "served_file", True) in rels
+    assert (("ip", "192.168.1.50"), ("file", "abc123"), "downloaded_file", True) in rels
     # the carved file's json-safe evidence survived on its event
     scan_event = next(e for e in detail["events"] if e["event_type"] == "PORT_SCAN")
     assert sorted(scan_event["evidence"]["ports"]) == [22, 80]

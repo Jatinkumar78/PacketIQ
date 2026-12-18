@@ -16,7 +16,14 @@ from sqlalchemy.orm import Session
 from packetiq.persistence import serializers
 from packetiq.persistence.database import get_engine
 from packetiq.persistence.migrations import migrate
-from packetiq.persistence.models import Analysis, Chain, Entity, Event, EvidenceFile
+from packetiq.persistence.models import (
+    Analysis,
+    Chain,
+    Entity,
+    Event,
+    EvidenceFile,
+    Relationship,
+)
 from packetiq.reconstruction import ReconstructionStatus
 
 
@@ -74,8 +81,29 @@ def persist_analysis(
         for row in serializers.file_rows(file_transfers):
             session.add(EvidenceFile(analysis_id=analysis.id, **row))
 
-        for row in serializers.entity_rows(events, file_transfers):
-            session.add(Entity(analysis_id=analysis.id, **row))
+        # Investigation graph (Phase 5): typed entities and typed, provenance-tagged
+        # edges. Entities are inserted and flushed first so each edge can reference its
+        # endpoints by the autoincrement id the database assigns.
+        entities, relationships = serializers.graph_rows(result, events, chains)
+        entity_by_key: dict[tuple[str, str], Entity] = {}
+        for row in entities:
+            entity = Entity(analysis_id=analysis.id, **row)
+            entity_by_key[(row["entity_type"], row["value"])] = entity
+            session.add(entity)
+        session.flush()
+        for row in relationships:
+            src = entity_by_key[(row["src_type"], row["src_value"])]
+            dst = entity_by_key[(row["dst_type"], row["dst_value"])]
+            session.add(
+                Relationship(
+                    analysis_id=analysis.id,
+                    src_entity_id=src.id,
+                    dst_entity_id=dst.id,
+                    rel_type=row["rel_type"],
+                    observed=row["observed"],
+                    attributes=row["attributes"],
+                )
+            )
 
         return analysis.id
 
@@ -157,6 +185,7 @@ def _file_out(f: EvidenceFile) -> dict:
         "malware_label": f.malware_label,
         "malware_source": f.malware_source,
         "reconstruction_status": f.reconstruction_status,
+        "forensics": f.forensics or {},
     }
 
 
@@ -168,6 +197,17 @@ def _entity_out(en: Entity) -> dict:
         "label": en.label,
         "observed": en.observed,
         "attributes": en.attributes,
+    }
+
+
+def _relationship_out(r: Relationship) -> dict:
+    return {
+        "id": r.id,
+        "src_entity_id": r.src_entity_id,
+        "dst_entity_id": r.dst_entity_id,
+        "rel_type": r.rel_type,
+        "observed": r.observed,
+        "attributes": r.attributes,
     }
 
 
@@ -193,6 +233,7 @@ def get_analysis(analysis_id: str, *, engine: Engine | None = None) -> dict | No
         data["chains"] = [_chain_out(c) for c in a.chains]
         data["files"] = [_file_out(f) for f in a.files]
         data["entities"] = [_entity_out(en) for en in a.entities]
+        data["relationships"] = [_relationship_out(r) for r in a.edges]
         data["reconstruction"] = _reconstruction_summary(data["files"])
         return data
 

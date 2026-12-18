@@ -80,15 +80,80 @@ per-analysis rollup (per-status counts plus unidentified-stream and skipped-flow
 aggregates), surfaced on the web result and as a CLI `RECONSTRUCTION` panel. No
 new pass over the capture — it rides the one carve the file carver already runs.
 
+**File forensics (3.0, Phase 3) — `packetiq/forensics/`.** Also riding that one carve
+(the carver calls it inline with the body it already holds), a pure layer records each
+carved file's Shannon **entropy**, a **MIME** type (mapped from the carver's magic, no
+libmagic), and — for a PE/EXE via `pefile` — its **structure**: sections with
+per-section entropy and characteristics, imported DLLs and symbols (notable APIs
+flagged), whether an Authenticode certificate table is present (not that it is valid —
+signatures are not verified), the compile timestamp and machine/DLL flags, plus honest
+indicators (RWX or high-entropy sections). It is persisted to `evidence_file.forensics`
+(added by the v2 migration) and shown in the CLI/web Files views and the copilot
+context. Flags are observations, not verdicts — the malware-feed reputation check stays
+the verdict source.
+
+**Threat intelligence aggregator (3.0, Phase 4) — `packetiq/threatintel/`.** A provider
+abstraction **over** the offline `enrichment/` feed layer. The aggregator pulls the
+capture's own indicators (carved-file SHA-256 first, then external IPs, then resolved
+domains; deduped, 25/kind cap) and runs each active `Provider` over each supported
+indicator, reporting an honest consensus — malicious iff *any* provider flagged it, with
+every per-source verdict kept. Three providers ship: the keyless offline
+`LocalFeedProvider` (over the bundled `IOCStore`, the only path proven against real data),
+and key-gated `VirusTotalProvider` (v3) / `OTXProvider` (v1) coded to each vendor's
+documented API. Keys resolve `env → OS keyring → .env` (`keyvault`, managed by the CLI
+`ti-keys` group) and are never logged; a sqlite TTL cache and a per-provider rate limiter
+sit on the one network seam (`http.HttpClient`, the sole `requests` caller — tests inject
+a fake). It is **opt-in** (a `--threat-intel` flag / `POST /api/threat-intel/{job}`
+endpoint), never part of the default analyze, because a lookup discloses an indicator to a
+third party; offline, the bundled-feed provider still runs. Surfaced in the CLI `THREAT
+INTELLIGENCE` panel, the web panel and both copilot contexts. Remaining roadmap providers
+(URLhaus, ThreatFox, AbuseIPDB, Safe Browsing, Hybrid Analysis, OPSWAT) are new subclasses
+against the same framework; Cisco Talos has no public API and is not implemented.
+
+**Investigation graph (3.0, Phase 5) — `packetiq/investigation/`.** A pure synthesis over
+the finished `ExtractionResult`: `build_graph(result, events, chains)` emits a typed
+entity-relationship graph — IPs, hosts, domains, users and carved files as **nodes**; DNS
+answers, HTTP file transfers, authenticated principals and detector findings as **edges**.
+A deduplicating `_Builder` guarantees every edge first materialises both endpoints, so a
+persisted relationship never dangles. The design point is **provenance**: raw wire facts
+(`resolved_to`, `served_file`, `downloaded_file`, `authenticated_to`, `member_of`) are
+**observed** edges, while the `attacked` edge is **inferred** (`observed=False`) — it folds
+every detection event for one attacker→target pair into one edge (worst severity, event
+types, ports, protocols) and is marked as a conclusion, not a packet field, everywhere it
+appears. A WinRM `DOMAIN\user` and a Kerberos `user@REALM` reconcile to one user node. The
+graph persists into `evidence_entity` + `evidence_relationship` (entities flushed first,
+edges resolved to their ids; no migration — the tables predate it) and is surfaced through
+the shared `copilot/investigation` formatter onto the CLI `INVESTIGATION GRAPH` panel, both
+copilot contexts and a force-directed web panel. Pure standard library; no new dependency.
+
+**Authorised TLS decryption (3.0, Phase 6) — `packetiq/tlsdecrypt/`.** Opt-in, and only
+with the operator's own key material: a run decrypts nothing unless given an
+`SSLKEYLOGFILE`-format NSS keylog. `decrypt_capture()` is the façade — it never raises and
+reports one honest status (`ok` / `no_match` / `no_tls` / `no_keys` / `tshark_unavailable`
+/ `error`). The decryption itself is done by **`tshark`** (the Wireshark CLI, GPLv2) through
+`tshark.py`, the project's only subprocess seam: a fixed-argument, no-shell `subprocess.run`
+(`# nosec`, injected as a `runner` in tests so the suite spawns nothing). It reads SNI,
+negotiated version (preferring `tls.handshake.extensions.supported_version`, so TLS 1.3 is
+named correctly) and cipher, and attaches decrypted HTTP exchanges only to streams that were
+actually TLS. Key material is held in the OS keyring via `keystore.py` (a names-only on-disk
+index, never secrets) and `materialized()` writes a keylog to a `0600` temp file for the
+length of one `tshark` call, then deletes it — **keys never leave the host**. Surfaced
+through the shared `copilot/tls_decrypt` formatter onto the CLI `TLS DECRYPTION` panel, both
+copilot contexts and a web endpoint + panel. Reuses the Phase 4 `keyring` dependency; links
+no GPL code (tshark is an external binary, invoked only when present).
+
 ## Interfaces
 
 - **CLI** (`cli.py`, Click): `analyze`, `html`, `report`, `stix`, `navigator`,
-  plus `zeek` / `netflow` input adapters (`inputs/`). No external tool is shelled
-  out to.
+  the opt-in `--threat-intel` flag and the `ti-keys` key-management group, the opt-in
+  TLS `--keylog` / `--keylog-name` flags and the `tls-keys` key-management group, plus
+  `zeek` / `netflow` input adapters (`inputs/`). The only external tool ever shelled out
+  to is `tshark`, and only when a TLS keylog is supplied (Phase 6).
 - **Web** (`webapp/app.py`, FastAPI + SPA `webapp/templates/index.html`): upload,
   analyze, WebSocket progress, packet browser + Follow Stream, live capture
-  (passive `AsyncSniffer`), exports, notifications, AI copilot, and the 3.0
-  evidence-store read endpoints.
+  (passive `AsyncSniffer`), exports, notifications, AI copilot, the 3.0
+  evidence-store read endpoints, the opt-in threat-intel endpoint and the opt-in
+  `POST /api/decrypt-tls/{job}` TLS-decryption endpoint.
 - **AI copilot** (`copilot/`): multi-provider (Anthropic / Google / Groq /
   local Ollama) with a shared `context_builder` that assembles the evidence
   context; keys live in env / `./.env`.
@@ -112,8 +177,8 @@ end, wrapped so a storage problem can never fail an analysis.
   network.
 - `models.py` — ORM schema: `evidence_analysis`, `evidence_event`,
   `evidence_chain` (+ `evidence_chain_event` association), `evidence_file`,
-  `evidence_entity`, and `evidence_relationship` (defined now; the graph that
-  populates it is Phase 5).
+  `evidence_entity`, and `evidence_relationship` (populated by the Phase 5
+  investigation graph, with its observed/inferred provenance preserved).
 - `migrations.py` — a dependency-free runner keyed on SQLite's
   `PRAGMA user_version`; each entry upgrades the schema by one version. No
   Alembic (keeps the 100 %-statement-coverage gate clean).

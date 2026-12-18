@@ -1048,6 +1048,21 @@ tbody tr:hover td{background:var(--surface2)}
         <span>Credentials</span>
         <span class="nav-badge" id="nb-credentials" style="display:none">0</span>
       </div>
+      <div class="nav-item" data-panel="threat-intel" title="Opt-in: cross-reference this capture's indicators against threat-intel providers">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 8.5 8 11 4.6-2.5 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>Threat Intel</span>
+        <span class="nav-badge" id="nb-threat-intel" style="display:none">0</span>
+      </div>
+      <div class="nav-item" data-panel="investigation" title="Typed entities and relationships synthesised from this capture (observed vs inferred)">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="m7 7.4 3.6 8.2M16.9 7.3 13.3 15.6M7.4 6h9.2"/></svg>
+        <span>Investigation Graph</span>
+        <span class="nav-badge" id="nb-investigation" style="display:none">0</span>
+      </div>
+      <div class="nav-item" data-panel="tls-decrypt" title="Opt-in: decrypt TLS with a supplied SSLKEYLOGFILE (needs tshark; keys stay on this host)">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0"/><path d="M12 15v2"/></svg>
+        <span>TLS Decryption</span>
+        <span class="nav-badge" id="nb-tls-decrypt" style="display:none">0</span>
+      </div>
       <div class="nav-divider"></div>
       <div class="nav-section">Intelligence</div>
       <div class="nav-item" data-panel="attribution" title="Behavioural TTP overlap — not confirmed attribution">
@@ -1394,6 +1409,66 @@ tbody tr:hover td{background:var(--surface2)}
           </div>
           <div id="cred-tech-body"></div>
         </div>
+      </div>
+
+      <!-- THREAT INTEL (opt-in) -->
+      <div class="panel" id="panel-threat-intel">
+        <div class="sec-header" style="margin-bottom:12px">
+          <div>
+            <div class="sec-title">Threat Intelligence</div>
+            <div class="sec-sub">Cross-reference this capture&rsquo;s own indicators &mdash; carved-file hashes, external IPs, resolved domains &mdash; against the bundled offline feeds and any live providers you have configured. A lookup sends the indicator to a third party, so it runs only when you ask. &ldquo;Flagged&rdquo; means at least one source lists it; VirusTotal&rsquo;s public API is non-commercial.</div>
+          </div>
+          <span class="result-count" id="ti-count">not run</span>
+        </div>
+        <div style="margin-bottom:16px">
+          <button class="btn" id="ti-run-btn" onclick="runThreatIntel()">Run threat-intel lookup</button>
+          <span id="ti-status" style="margin-left:12px;font-size:12px;color:var(--text-sub)"></span>
+        </div>
+        <div id="ti-empty" class="card" style="padding:28px;text-align:center;color:var(--text-sub)">
+          No lookup has run yet. With no API keys configured only the bundled offline feeds are queried; <code>packetiq ti-keys set &lt;provider&gt;</code> adds live providers (VirusTotal, OTX).
+        </div>
+        <div id="ti-body" style="display:none"></div>
+      </div>
+
+      <!-- INVESTIGATION GRAPH -->
+      <div class="panel" id="panel-investigation">
+        <div class="sec-header" style="margin-bottom:12px">
+          <div>
+            <div class="sec-title">Investigation Graph</div>
+            <div class="sec-sub">Typed entities and relationships synthesised from this capture. Solid edges are <b>observed</b> on the wire (a DNS answer, a file transfer, an authenticated principal); the dashed red <b>attacked</b> edges are <b>inferred</b> &mdash; they restate detection findings, not a raw packet field. Nothing here is fabricated.</div>
+          </div>
+          <span class="result-count" id="ig-count">0 entities</span>
+        </div>
+        <div id="ig-empty" class="card" style="padding:28px;text-align:center;color:var(--text-sub)">
+          No entities or relationships for this capture.
+        </div>
+        <div id="ig-main" style="display:none">
+          <div id="ig-legend" style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:12px;font-size:12px;color:var(--text-sub)"></div>
+          <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px">
+            <svg id="ig-svg" width="100%" viewBox="0 0 900 520" preserveAspectRatio="xMidYMid meet" style="display:block"></svg>
+          </div>
+          <div id="ig-body"></div>
+        </div>
+      </div>
+
+      <!-- TLS DECRYPTION -->
+      <div class="panel" id="panel-tls-decrypt">
+        <div class="sec-header" style="margin-bottom:12px">
+          <div>
+            <div class="sec-title">TLS Decryption</div>
+            <div class="sec-sub">Decrypt the TLS in this capture with an <strong>SSLKEYLOGFILE</strong> you supply &mdash; the NSS key log a browser or client writes when <code>SSLKEYLOGFILE</code> is set. PacketIQ derives no keys and makes no network calls: it runs the local <code>tshark</code> tool, and the keylog you pick is used from a private temp file and never stored. Only flows whose keys match are shown; anything not listed was not decrypted.</div>
+          </div>
+          <span class="result-count" id="td-count">not run</span>
+        </div>
+        <div style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <input type="file" id="td-keylog" accept=".keylog,.log,.txt,text/plain" style="font-size:13px">
+          <button class="btn" id="td-run-btn" onclick="runTlsDecrypt()">Decrypt TLS</button>
+          <span id="td-status" style="font-size:12px;color:var(--text-sub)"></span>
+        </div>
+        <div id="td-empty" class="card" style="padding:28px;text-align:center;color:var(--text-sub)">
+          No decryption has run yet. Choose an SSLKEYLOGFILE and click <strong>Decrypt TLS</strong>. Needs Wireshark&rsquo;s <code>tshark</code> on the server; from the CLI use <code>packetiq analyze &lt;pcap&gt; --keylog &lt;file&gt;</code>.
+        </div>
+        <div id="td-body" style="display:none"></div>
       </div>
 
       <!-- ATTRIBUTION -->
@@ -2130,6 +2205,25 @@ function resetPerCaptureFilters(){
   const ctb = document.getElementById('cred-tbody'); if(ctb) ctb.innerHTML = '';
   const ctt = document.getElementById('cred-tech-body'); if(ctt) ctt.innerHTML = '';
   const nbc = document.getElementById('nb-credentials'); if(nbc){ nbc.textContent = '0'; nbc.style.display='none'; }
+  const nbti = document.getElementById('nb-threat-intel'); if(nbti) nbti.style.display='none';
+  const tib = document.getElementById('ti-body'); if(tib){ tib.style.display='none'; tib.innerHTML=''; }
+  const tie = document.getElementById('ti-empty'); if(tie) tie.style.display='';
+  const tic = document.getElementById('ti-count'); if(tic) tic.textContent='not run';
+  const tis = document.getElementById('ti-status'); if(tis) tis.textContent='';
+  const tirb = document.getElementById('ti-run-btn'); if(tirb) tirb.disabled=false;
+  const nbig = document.getElementById('nb-investigation'); if(nbig) nbig.style.display='none';
+  const igm = document.getElementById('ig-main'); if(igm) igm.style.display='none';
+  const ige = document.getElementById('ig-empty'); if(ige) ige.style.display='';
+  const igc = document.getElementById('ig-count'); if(igc) igc.textContent='0 entities';
+  const igb = document.getElementById('ig-body'); if(igb) igb.innerHTML='';
+  const igsvg = document.getElementById('ig-svg'); if(igsvg) igsvg.innerHTML='';
+  const nbtd = document.getElementById('nb-tls-decrypt'); if(nbtd) nbtd.style.display='none';
+  const tde = document.getElementById('td-empty'); if(tde) tde.style.display='';
+  const tdc = document.getElementById('td-count'); if(tdc) tdc.textContent='not run';
+  const tdb = document.getElementById('td-body'); if(tdb){ tdb.style.display='none'; tdb.innerHTML=''; }
+  const tds = document.getElementById('td-status'); if(tds) tds.textContent='';
+  const tdrb = document.getElementById('td-run-btn'); if(tdrb) tdrb.disabled=false;
+  const tdk = document.getElementById('td-keylog'); if(tdk) tdk.value='';
   const htb = document.getElementById('hostid-tbody'); if(htb) htb.innerHTML = '';
   const hrt = document.getElementById('hostid-rat'); if(hrt) hrt.innerHTML = '';
   const hbk = document.getElementById('hostid-block'); if(hbk) hbk.style.display = 'none';
@@ -2161,7 +2255,7 @@ function showResults(){
   focusDashboard();
   const d = resultData;
   renderDashboard(d); renderPredictions(d); renderEvents(d); renderChains(d);
-  renderNetwork(d); renderAssets(d); renderHostIdentity(d); renderFileTransfers(d); renderResolutions(d); renderCredentialExposure(d); renderAttribution(d);
+  renderNetwork(d); renderAssets(d); renderHostIdentity(d); renderFileTransfers(d); renderResolutions(d); renderCredentialExposure(d); renderThreatIntel(d); renderInvestigation(d); renderTlsDecrypt(d); renderAttribution(d);
   renderSigma(d); renderTimeline(d); renderExports(d); updateHeader(d);
   renderIntelMatches();
   // Nav badges
@@ -2961,13 +3055,23 @@ function renderFileTransfers(d){
     const verdict = (f.malicious && f.malware_label)
       ? '<br><span style="font-size:11px;color:var(--critical);font-weight:600">'+esc(f.malware_label)+(f.malware_source?(' ('+esc(f.malware_source)+')'):'')+'</span>'
       : '';
+    const fo = f.forensics || {};
+    let fbits = '';
+    if(fo.entropy !== undefined){
+      const flag = (fo.flags && fo.flags[0]) ? ' — '+esc(fo.flags[0]) : '';
+      fbits += '<br><span style="font-size:11px;color:var(--text-sub)">entropy '+esc(String(fo.entropy))+'/8.0'+flag+'</span>';
+      if(fo.pe){
+        const imp = fo.pe.notable_imports || [];
+        fbits += '<br><span style="font-size:11px;color:var(--text-sub)">PE '+esc(fo.pe.machine||'')+', signed '+(fo.pe.signed?'yes':'no')+(imp.length?(' · notable: '+esc(imp.join(', '))):'')+'</span>';
+      }
+    }
     return `<tr${tinted?' style="background:var(--crit-bg)"':''}>
       <td style="font-weight:600">${name}${badge}${url}</td>
       <td style="color:var(--text-sub)">${esc(f.file_type||'')}</td>
       <td class="mono" style="color:var(--text-sub);white-space:nowrap">${(f.size||0).toLocaleString()} B</td>
       <td class="ip-text">${esc(f.client||'')}</td>
       <td class="mono" style="color:var(--text-sub)">${from}</td>
-      <td class="mono" style="font-size:11px;word-break:break-all">${esc(f.sha256||'')}${verdict}</td>
+      <td class="mono" style="font-size:11px;word-break:break-all">${esc(f.sha256||'')}${verdict}${fbits}</td>
     </tr>`;
   }).join('');
 }
@@ -2989,6 +3093,298 @@ function renderResolutions(d){
 }
 
 /* ── Credential Exposure ── */
+function renderInvestigation(d){
+  const g = (d && d.investigation_graph) || null;
+  const badge = document.getElementById('nb-investigation');
+  const count = document.getElementById('ig-count');
+  const empty = document.getElementById('ig-empty');
+  const main = document.getElementById('ig-main');
+  const allNodes = (g && g.nodes) || [];
+  let nodes = allNodes.slice();
+  let edges = (g && g.edges) || [];
+  if(!nodes.length){
+    if(badge) badge.style.display='none';
+    if(count) count.textContent = '0 entities';
+    if(empty) empty.style.display='';
+    if(main) main.style.display='none';
+    return;
+  }
+  const stats = (g && g.stats) || {};
+  if(count) count.textContent = nodes.length + ' entities, ' + edges.length + ' relationships';
+  const inferred = stats.inferred || 0;
+  if(badge){ if(inferred){ badge.textContent = inferred; badge.style.display=''; } else badge.style.display='none'; }
+  if(empty) empty.style.display='none';
+  if(main) main.style.display='';
+
+  // Resolve theme colours (SVG presentation attributes don't read CSS vars).
+  const cs = getComputedStyle(document.documentElement);
+  const C = k => cs.getPropertyValue(k).trim() || '#888';
+  const TYPE = {
+    user:   {c:'#a78bfa',   label:'User'},
+    domain: {c:C('--medium'),label:'Domain'},
+    ip:     {c:C('--accent'),label:'IP'},
+    file:   {c:C('--high'),  label:'File'},
+    host:   {c:'#2dd4bf',    label:'Host'},
+  };
+  const colCrit = C('--critical'), colEdge = C('--border2'), colText = C('--text'), colBg = C('--bg');
+
+  // Cap the diagram to the most-connected entities (the full graph is in the store).
+  const MAX = 70;
+  let truncated = 0;
+  if(nodes.length > MAX){
+    const deg = {};
+    edges.forEach(e=>{ const a=e.src_type+'|'+e.src_value, b=e.dst_type+'|'+e.dst_value;
+      deg[a]=(deg[a]||0)+1; deg[b]=(deg[b]||0)+1; });
+    nodes = nodes.sort((a,b)=>(deg[b.type+'|'+b.value]||0)-(deg[a.type+'|'+a.value]||0)).slice(0,MAX);
+    const keep = new Set(nodes.map(n=>n.type+'|'+n.value));
+    edges = edges.filter(e=>keep.has(e.src_type+'|'+e.src_value) && keep.has(e.dst_type+'|'+e.dst_value));
+    truncated = allNodes.length - nodes.length;
+  }
+
+  const W=900, H=520, pad=55;
+  const idx = {};
+  nodes.forEach((n,i)=>{ idx[n.type+'|'+n.value]=i; });
+  const pos = nodes.map((n,i)=>{ const a=2*Math.PI*i/nodes.length;
+    return {x:W/2+Math.cos(a)*W/4, y:H/2+Math.sin(a)*H/4, vx:0, vy:0}; });
+  const E = edges.map(e=>({s:idx[e.src_type+'|'+e.src_value], t:idx[e.dst_type+'|'+e.dst_value]}))
+                 .filter(e=>e.s!=null && e.t!=null && e.s!==e.t);
+  // Small deterministic force layout (repulsion + edge springs + centre gravity).
+  const K=240, SPRING=0.02, REST=95, GRAV=0.016, DAMP=0.85;
+  for(let it=0; it<300; it++){
+    for(let i=0;i<nodes.length;i++){
+      let fx=0, fy=0;
+      for(let j=0;j<nodes.length;j++){ if(i===j) continue;
+        let dx=pos[i].x-pos[j].x, dy=pos[i].y-pos[j].y, d2=dx*dx+dy*dy||0.01, d=Math.sqrt(d2), f=K*K/d2;
+        fx+=f*dx/d; fy+=f*dy/d;
+      }
+      fx += (W/2-pos[i].x)*GRAV; fy += (H/2-pos[i].y)*GRAV;
+      pos[i].vx=(pos[i].vx+fx)*DAMP; pos[i].vy=(pos[i].vy+fy)*DAMP;
+    }
+    E.forEach(e=>{ let dx=pos[e.t].x-pos[e.s].x, dy=pos[e.t].y-pos[e.s].y,
+      d=Math.sqrt(dx*dx+dy*dy)||0.01, f=SPRING*(d-REST), fx=f*dx/d, fy=f*dy/d;
+      pos[e.s].vx+=fx; pos[e.s].vy+=fy; pos[e.t].vx-=fx; pos[e.t].vy-=fy; });
+    for(let i=0;i<nodes.length;i++){ pos[i].x+=pos[i].vx; pos[i].y+=pos[i].vy;
+      pos[i].x=Math.max(pad,Math.min(W-pad,pos[i].x)); pos[i].y=Math.max(pad,Math.min(H-pad,pos[i].y)); }
+  }
+
+  // Draw: edges first, then nodes on top.
+  let s = '<defs>'
+    + '<marker id="ig-ar" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0 L9 4.5 L0 9 z" fill="'+colEdge+'"/></marker>'
+    + '<marker id="ig-ari" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0 L9 4.5 L0 9 z" fill="'+colCrit+'"/></marker>'
+    + '</defs>';
+  edges.forEach(e=>{
+    const si=idx[e.src_type+'|'+e.src_value], ti=idx[e.dst_type+'|'+e.dst_value];
+    if(si==null||ti==null||si===ti) return;
+    const a=pos[si], b=pos[ti], inf=!e.observed;
+    s += '<line x1="'+a.x.toFixed(1)+'" y1="'+a.y.toFixed(1)+'" x2="'+b.x.toFixed(1)+'" y2="'+b.y.toFixed(1)
+       + '" stroke="'+(inf?colCrit:colEdge)+'" stroke-width="'+(inf?1.6:1)+'"'+(inf?' stroke-dasharray="5 3"':'')
+       + ' marker-end="url(#'+(inf?'ig-ari':'ig-ar')+')"><title>'+esc(e.rel_type)+'</title></line>';
+  });
+  nodes.forEach((n,i)=>{
+    const p=pos[i], t=TYPE[n.type]||{c:C('--text-sub')};
+    const mal = n.attributes && n.attributes.malicious;
+    const col = mal ? colCrit : t.c;
+    const name = n.label || n.value;
+    const short = name.length>18 ? name.slice(0,17)+'\u2026' : name;
+    s += '<circle cx="'+p.x.toFixed(1)+'" cy="'+p.y.toFixed(1)+'" r="'+(mal?8:6)+'" fill="'+col
+       + '" stroke="'+colBg+'" stroke-width="1.5"><title>'+esc(n.type+': '+name+(mal?' (threat-intel flagged)':''))+'</title></circle>';
+    s += '<text x="'+p.x.toFixed(1)+'" y="'+(p.y-10).toFixed(1)+'" text-anchor="middle" font-size="10" fill="'+colText+'">'+esc(short)+'</text>';
+  });
+  document.getElementById('ig-svg').innerHTML = s;
+
+  // Legend.
+  const present = [...new Set(nodes.map(n=>n.type))];
+  document.getElementById('ig-legend').innerHTML =
+    present.map(tp=>{const t=TYPE[tp]||{c:C('--text-sub'),label:tp};
+      return '<span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:'+t.c+';margin-right:5px;vertical-align:middle"></span>'+esc(t.label)+'</span>';}).join('')
+    + '<span style="margin-left:auto"><span style="display:inline-block;width:20px;border-top:2px dashed var(--critical);margin-right:5px;vertical-align:middle"></span>inferred (attacked)</span>'
+    + '<span><span style="display:inline-block;width:20px;border-top:1px solid var(--border2);margin-right:5px;vertical-align:middle"></span>observed</span>';
+
+  // Relationship list, grouped with the incident edges first.
+  const nameOf = {}; nodes.forEach(n=>nameOf[n.type+'|'+n.value]=(n.label||n.value));
+  const nm = (t,v)=> esc(nameOf[t+'|'+v] || v);
+  const order = ['attacked','authenticated_to','member_of','served_file','downloaded_file','resolved_to'];
+  const byRel = {}; edges.forEach(e=>{ (byRel[e.rel_type]=byRel[e.rel_type]||[]).push(e); });
+  const rels = order.filter(r=>byRel[r]).concat(Object.keys(byRel).filter(r=>order.indexOf(r)<0));
+  let rows='';
+  rels.forEach(rel=>{ byRel[rel].forEach(e=>{
+    const inf=!e.observed, a=e.attributes||{};
+    let extra='';
+    if(rel==='attacked') extra=((a.event_types||[]).join(', ')) + (a.severity?(' \u00b7 '+a.severity):'');
+    else if(rel==='authenticated_to') extra=a.protocol||'';
+    else if(rel==='served_file'||rel==='downloaded_file') extra=a.name||'';
+    const tag = inf ? '<span class="badge badge-CRITICAL">'+esc(rel)+'</span>'
+                    : '<span style="font-size:11px;color:var(--text-sub)">'+esc(rel)+'</span>';
+    rows += '<tr><td>'+tag+'</td><td class="mono" style="font-size:12px;word-break:break-all">'
+          + nm(e.src_type,e.src_value)+' &rarr; '+nm(e.dst_type,e.dst_value)+'</td>'
+          + '<td style="color:var(--text-sub);font-size:12px">'+esc(extra)+'</td></tr>';
+  }); });
+  const trunc = truncated ? '<div style="margin-top:10px;font-size:12px;color:var(--text-sub)">Diagram shows the '+nodes.length
+    +' most-connected entities; '+truncated+' more are omitted from the picture (the full graph is in the evidence store).</div>' : '';
+  document.getElementById('ig-body').innerHTML =
+    '<div class="card" style="padding:0;overflow:hidden"><div class="tbl-wrap"><table class="tbl"><thead><tr>'
+    + '<th>Relationship</th><th>Entities</th><th>Detail</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>'+trunc;
+}
+
+function renderTlsDecrypt(d){
+  const td = (d && d.tls_decryption) || null;
+  const badge = document.getElementById('nb-tls-decrypt');
+  const count = document.getElementById('td-count');
+  const empty = document.getElementById('td-empty');
+  const body = document.getElementById('td-body');
+  if(!td || !td.status){
+    if(badge) badge.style.display='none';
+    if(count) count.textContent='not run';
+    if(empty) empty.style.display='';
+    if(body){ body.style.display='none'; body.innerHTML=''; }
+    return;
+  }
+  const stats = td.stats || {};
+  const flows = td.flows || [];
+  const decrypted = stats.decrypted_flows || 0;
+  if(empty) empty.style.display='none';
+  if(badge){ if(decrypted){ badge.textContent=decrypted; badge.style.display=''; } else badge.style.display='none'; }
+
+  const NOTE = {
+    no_keys:'The supplied keylog held no usable TLS secrets.',
+    no_tls:'No TLS handshakes were in this capture \u2014 nothing to decrypt.',
+    no_match:'TLS flows were found, but the keylog decrypted none of them (it does not match this capture).',
+    tshark_unavailable:'tshark (Wireshark) is not installed on the server, so decryption could not run.',
+    error: td.detail || 'TLS decryption failed.'
+  };
+  if(td.status !== 'ok'){
+    if(count) count.textContent = td.status.replace(/_/g,' ');
+    if(body){ body.style.display='';
+      body.innerHTML = '<div class="card" style="padding:18px;color:var(--text-sub)">'
+        + esc(NOTE[td.status] || td.detail || 'No application data decrypted.')+'</div>'; }
+    return;
+  }
+
+  if(count) count.textContent = decrypted + ' of ' + (stats.tls_flows||0) + ' flow(s)';
+  const summary = '<div style="margin-bottom:12px;font-size:13px;color:var(--text-sub)">Decrypted '
+    + decrypted + ' of ' + (stats.tls_flows||0) + ' TLS flow(s) using ' + (td.secrets_loaded||0)
+    + ' secret(s); ' + (stats.http_exchanges||0) + ' HTTP exchange(s) recovered.</div>';
+  const rows = flows.filter(f=>f.decrypted).map(f=>{
+    const ex = (f.exchanges||[]).map(e=> e.kind==='request'
+      ? '<div class="mono" style="font-size:12px">\u2192 '+esc((e.method||'')+' '+(e.uri||''))+(e.host?('  Host: '+esc(e.host)):'')+'</div>'
+      : '<div class="mono" style="font-size:12px;color:var(--text-sub)">\u2190 '+esc((e.status||'')+' '+(e.content_type||''))+'</div>'
+    ).join('');
+    const meta = [f.tls_version, f.cipher].filter(Boolean).map(esc).join(', ');
+    return '<tr><td style="color:var(--text-sub)">'+esc(String(f.stream))+'</td>'
+      + '<td class="mono" style="font-size:12px;word-break:break-all">'+esc(f.sni||'(no SNI)')+'</td>'
+      + '<td style="font-size:12px">'+meta+'</td>'
+      + '<td>'+(ex||'<span style="color:var(--text-sub)">(no HTTP recovered)</span>')+'</td></tr>';
+  }).join('');
+  if(body){ body.style.display='';
+    body.innerHTML = summary + '<div class="card" style="padding:0;overflow:hidden"><div class="tbl-wrap">'
+      + '<table class="tbl"><thead><tr><th>Stream</th><th>SNI</th><th>TLS</th><th>Decrypted exchanges</th></tr></thead>'
+      + '<tbody>'+rows+'</tbody></table></div></div>'; }
+}
+
+async function runTlsDecrypt(){
+  const b = document.getElementById('td-run-btn');
+  const st = document.getElementById('td-status');
+  const fi = document.getElementById('td-keylog');
+  if(!b || !jobId) return;
+  if(!fi || !fi.files || !fi.files.length){ if(st) st.textContent='Choose an SSLKEYLOGFILE first.'; return; }
+  b.disabled = true;
+  if(st) st.textContent = 'Decrypting with tshark\u2026';
+  try{
+    const fd = new FormData();
+    fd.append('keylog', fi.files[0]);
+    const r = await fetch('/api/decrypt-tls/'+jobId, {method:'POST', body:fd});
+    if(!r.ok){
+      const d = await r.json().catch(()=>({}));
+      if(st) st.textContent = 'Decryption failed: ' + (d.detail || ('HTTP '+r.status));
+      b.disabled = false;
+      return;
+    }
+    const td = await r.json();
+    if(window._lastResult) window._lastResult.tls_decryption = td;
+    renderTlsDecrypt({tls_decryption: td});
+    const s = td.stats || {};
+    if(st) st.textContent = (td.status==='ok')
+      ? 'Done \u2014 decrypted ' + (s.decrypted_flows||0) + ' of ' + (s.tls_flows||0) + ' flow(s).'
+      : 'Done \u2014 ' + td.status.replace(/_/g,' ') + '.';
+  }catch(e){
+    if(st) st.textContent = 'Decryption failed: ' + e;
+  }
+  b.disabled = false;
+}
+
+function renderThreatIntel(d){
+  const ti = (d && d.threat_intel) || null;
+  const badge = document.getElementById('nb-threat-intel');
+  const count = document.getElementById('ti-count');
+  const empty = document.getElementById('ti-empty');
+  const body = document.getElementById('ti-body');
+  const inds = (ti && ti.indicators) || [];
+  const skipped = (ti && ti.providers_skipped) || {};
+  if(!ti || (!inds.length && !Object.keys(skipped).length)){
+    if(badge) badge.style.display = 'none';
+    if(count) count.textContent = ti ? 'no indicators' : 'not run';
+    if(empty) empty.style.display = '';
+    if(body){ body.style.display = 'none'; body.innerHTML = ''; }
+    return;
+  }
+  const flagged = (ti.stats || {}).flagged || 0;
+  if(count) count.textContent = inds.length + (inds.length===1 ? ' indicator' : ' indicators');
+  if(badge){ if(flagged){ badge.textContent = flagged; badge.style.display = ''; } else badge.style.display = 'none'; }
+  if(empty) empty.style.display = 'none';
+  const rows = inds.map(it=>{
+    const srcs = (it.sources||[]).map(v=>{
+      const tag = v.detections || v.label || v.status || '';
+      const style = v.malicious ? 'color:var(--critical);font-weight:600' : 'color:var(--text-sub)';
+      const link = v.link ? ' <a href="'+esc(v.link)+'" target="_blank" rel="noopener noreferrer">report</a>' : '';
+      return '<div style="'+style+'">'+esc(v.provider||'')+': '+esc(tag)+link+'</div>';
+    }).join('');
+    const verdict = it.malicious
+      ? '<span class="badge badge-CRITICAL">FLAGGED '+esc(String(it.flagged_by||0))+'</span>'
+      : '<span style="color:var(--text-sub)">clean</span>';
+    return `<tr${it.malicious?' style="background:var(--crit-bg)"':''}>
+      <td style="color:var(--text-sub)">${esc(it.kind||'')}</td>
+      <td class="mono" style="word-break:break-all;font-size:12px">${esc(it.indicator||'')}</td>
+      <td>${verdict}</td>
+      <td>${srcs}</td>
+    </tr>`;
+  }).join('');
+  const skipNote = Object.keys(skipped).length
+    ? '<div style="margin-top:12px;font-size:12px;color:var(--text-sub)">Not queried: '
+      + Object.entries(skipped).map(([n,w])=>esc(n)+' ('+esc(w)+')').join(', ') + '</div>'
+    : '';
+  if(body){
+    body.style.display = '';
+    body.innerHTML = '<div class="card" style="padding:0;overflow:hidden"><div class="tbl-wrap">'
+      + '<table class="tbl"><thead><tr><th>Kind</th><th>Indicator</th><th>Verdict</th><th>Sources</th></tr></thead>'
+      + '<tbody>'+rows+'</tbody></table></div></div>' + skipNote;
+  }
+}
+
+async function runThreatIntel(){
+  const b = document.getElementById('ti-run-btn');
+  const st = document.getElementById('ti-status');
+  if(!b || !jobId) return;
+  b.disabled = true;
+  if(st) st.textContent = 'Checking indicators against the configured providers…';
+  try{
+    const r = await fetch('/api/threat-intel/'+jobId, {method:'POST'});
+    if(!r.ok){
+      const d = await r.json().catch(()=>({}));
+      if(st) st.textContent = 'Lookup failed: ' + (d.detail || ('HTTP '+r.status));
+      b.disabled = false;
+      return;
+    }
+    const ti = await r.json();
+    if(window._lastResult) window._lastResult.threat_intel = ti;
+    renderThreatIntel({threat_intel: ti});
+    const s = ti.stats || {};
+    if(st) st.textContent = 'Done — ' + (s.flagged||0) + ' flagged of ' + (s.indicators||0) + ' indicator(s).';
+  }catch(e){
+    if(st) st.textContent = 'Lookup failed: ' + e;
+  }
+  b.disabled = false;
+}
+
 function renderCredentialExposure(d){
   const ce = (d && d.credential_exposure) || {records:[], techniques:[]};
   const records = ce.records || [];

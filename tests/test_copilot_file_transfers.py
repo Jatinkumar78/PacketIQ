@@ -175,3 +175,59 @@ def test_cli_panel_labels_a_plain_file_by_its_type():
     out = _panel_output(_Result(_summary(MINIMAL)))
     assert "[GZIP]" in out
     assert MINIMAL["sha256"] in out
+
+
+# ── file forensics (3.0 Phase 3) ──────────────────────────────────────────────
+
+FORENSIC_EXE = {
+    **FULL_EXE,
+    "forensics": {
+        "entropy": 7.9,
+        "mime_type": "application/vnd.microsoft.portable-executable",
+        "flags": ["high entropy — likely packed, encrypted or compressed"],
+        "pe": {
+            "machine": "x86", "is_dll": False,
+            "compile_time_utc": "2020-07-04 04:05:20 UTC", "signed": False,
+            "sections": [{"name": ".text", "virtual_size": 100, "raw_size": 512,
+                          "entropy": 7.8, "flags": ["high-entropy"]}],
+            "imports": [{"dll": "kernel32.dll", "symbols": ["VirtualAlloc"], "count": 1}],
+            "notable_imports": ["VirtualAlloc"],
+            "indicators": ["section .text is high-entropy (7.8) — likely packed"],
+        },
+    },
+}
+
+MINIMAL_FORENSICS = {
+    **MINIMAL,
+    "forensics": {"entropy": 3.1, "mime_type": "application/gzip", "flags": []},
+}
+
+
+def test_forensic_lines_empty_without_forensics():
+    assert ft.forensic_lines(FULL_EXE) == []
+
+
+def test_forensic_lines_cover_entropy_mime_and_pe():
+    lines = ft.forensic_lines(FORENSIC_EXE)
+    assert lines[0].startswith("Entropy 7.9/8.0 — high entropy")
+    assert any(line.startswith("MIME ") for line in lines)
+    assert any("PE x86" in line and "signed=no" in line for line in lines)
+    assert any("notable APIs imported: VirtualAlloc" in line for line in lines)
+    assert any(line.startswith("PE indicator:") for line in lines)
+
+
+def test_forensic_lines_minimal_is_just_entropy_and_mime():
+    lines = ft.forensic_lines(MINIMAL_FORENSICS)
+    assert lines == ["Entropy 3.1/8.0", "MIME application/gzip"]
+
+
+def test_section_carries_the_forensics():
+    out = ft.file_transfers_section(_summary(FORENSIC_EXE))
+    assert "Entropy 7.9/8.0" in out
+    assert "PE x86" in out
+
+
+def test_cli_panel_shows_forensics():
+    out = _panel_output(_Result(_summary(FORENSIC_EXE)))
+    assert "Entropy 7.9/8.0" in out
+    assert "notable APIs imported: VirtualAlloc" in out

@@ -166,6 +166,10 @@ class EvidenceFile(Base):
     # records it as COMPLETE — a true statement, not a placeholder. The PARTIAL /
     # ENCRYPTED / UNSUPPORTED / FAILED values arrive with the Phase 2 PRE slice.
     reconstruction_status: Mapped[str] = mapped_column(String, default="COMPLETE")
+    # File forensics (3.0 Phase 3): entropy, MIME and, for a PE, its structure
+    # (sections, imports, signing-table presence). Added by the v2 migration
+    # (``migrations._m0002_file_forensics``) so an existing v1 database upgrades.
+    forensics: Mapped[dict] = mapped_column(JSON, default=dict)
 
     analysis: Mapped[Analysis] = relationship(back_populates="files")
 

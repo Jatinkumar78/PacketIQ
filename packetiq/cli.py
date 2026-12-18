@@ -458,8 +458,19 @@ def main(ctx, profile):
                    "show the recovered password, commands and flag.")
 @click.option("--wordlist", "-w", type=click.Path(exists=True, dir_okay=False), default=None,
               help="Wordlist for --crack (default: the bundled common-password list).")
+@click.option("--threat-intel", "do_ti", is_flag=True, default=False,
+              help="Opt-in: cross-reference the capture's indicators (file hashes, "
+                   "external IPs, resolved domains) against the bundled feeds and any "
+                   "configured live providers. Sends indicators to third parties; "
+                   "configure keys with `packetiq ti-keys`.")
+@click.option("--keylog", "keylog", type=click.Path(exists=True, dir_okay=False), default=None,
+              help="Opt-in: decrypt TLS with this SSLKEYLOGFILE (NSS key log). Needs tshark "
+                   "(Wireshark) installed; keys stay on this host, no network.")
+@click.option("--keylog-name", "keylog_name", default=None,
+              help="Opt-in: decrypt TLS using a keylog stored with `packetiq tls-keys`.")
 def analyze(pcap_file: str, top: int, full: bool, alert: bool, alert_threshold: str,
-            timeline: bool, do_crack: bool, wordlist: str | None):
+            timeline: bool, do_crack: bool, wordlist: str | None, do_ti: bool,
+            keylog: str | None, keylog_name: str | None):
     """
     Parse and analyze a PCAP file.
 
@@ -480,6 +491,12 @@ def analyze(pcap_file: str, top: int, full: bool, alert: bool, alert_threshold: 
     _print_reconstruction(result)
     _print_domain_resolutions(result, events)
     _print_credential_exposure(result)
+    _apply_threat_intel(result, do_ti)
+    _print_threat_intel(result.threat_intel)
+    _apply_investigation_graph(result, events, chains)
+    _print_investigation_graph(result.investigation_graph)
+    _apply_tls_decryption(result, pcap_path, keylog, keylog_name)
+    _print_tls_decryption(result.tls_decryption)
 
     # ── Summary panel ──────────────────────────────────────────────────
     ui.print_section("CAPTURE SUMMARY")
@@ -1169,7 +1186,7 @@ def _print_file_transfers(result) -> None:
 
     Full-width status lines, not a table: a terminal fixed at 80 columns breaks a
     64-char SHA-256 across a narrow cell, so each digest sits on its own line intact."""
-    from packetiq.copilot.file_transfers import build_file_transfers
+    from packetiq.copilot.file_transfers import build_file_transfers, forensic_lines
 
     files = build_file_transfers(getattr(result, "file_transfers", None))
     if not files:
@@ -1192,6 +1209,8 @@ def _print_file_transfers(result) -> None:
         if f.get("malicious") and f.get("malware_label"):
             src_note = f" ({f['malware_source']})" if f.get("malware_source") else ""
             ui.print_status(f"    verdict {f['malware_label']}{src_note}", "error")
+        for line in forensic_lines(f):
+            ui.print_status(f"    {line}", "info")
 
 
 def _print_reconstruction(result) -> None:
@@ -1305,6 +1324,199 @@ def _apply_offline_recovery(result, pcap_path: str, do_crack: bool, wordlist: st
     if not rec.roasts:
         ui.print_status("No AS-REP roast in this capture to crack.", "info")
     return rec
+
+
+def _apply_threat_intel(result, do_ti: bool) -> None:
+    """Opt-in (--threat-intel): cross-reference the capture's own indicators against
+    the bundled feeds and any configured live providers, folding the result into
+    ``result.threat_intel`` for the panel and the copilot. A no-op unless opted in —
+    a lookup sends an indicator to a third party."""
+    if not do_ti:
+        return
+    from packetiq.threatintel import aggregate, to_payload
+
+    result.threat_intel = to_payload(aggregate(result))
+
+
+def _print_threat_intel(payload) -> None:
+    """Render the opt-in threat-intel panel from the aggregator payload."""
+    from packetiq.copilot.threat_intel import threat_intel_lines
+
+    lines = threat_intel_lines(payload)
+    if not lines:
+        return
+    ui.print_section("THREAT INTELLIGENCE")
+    for line in lines:
+        ui.print_status(f"  {line}", "info")
+
+
+def _apply_investigation_graph(result, events, chains) -> None:
+    """Synthesise the investigation graph onto ``result.investigation_graph`` so the panel
+    and the copilot context can read it. Pure and cheap — always run (no network)."""
+    from packetiq.investigation import build_graph, to_payload
+
+    result.investigation_graph = to_payload(build_graph(result, events, chains))
+
+
+def _print_investigation_graph(payload) -> None:
+    """Render the investigation-graph panel: entity counts and the key relationships."""
+    from packetiq.copilot.investigation import investigation_lines
+
+    lines = investigation_lines(payload)
+    if not lines:
+        return
+    ui.print_section("INVESTIGATION GRAPH", "entities and relationships")
+    for line in lines:
+        ui.print_status(f"  {line}", "info")
+
+
+def _apply_tls_decryption(result, pcap_path, keylog: str | None,
+                          keylog_name: str | None) -> None:
+    """Opt-in (--keylog / --keylog-name): decrypt the capture's TLS with a user-
+    supplied SSLKEYLOGFILE and fold the outcome onto ``result.tls_decryption`` for
+    the panel and the copilot. A no-op unless a keylog is given — decryption needs
+    the external tshark tool; no network, and the keys never leave the host."""
+    if not keylog and not keylog_name:
+        return
+    from packetiq.tlsdecrypt import decrypt_capture, keystore, to_payload
+    from packetiq.tlsdecrypt.models import TlsDecryptionResult
+
+    if keylog and keylog_name:
+        result.tls_decryption = to_payload(TlsDecryptionResult(
+            status="error", detail="give either --keylog or --keylog-name, not both"))
+        return
+    if keylog:
+        result.tls_decryption = to_payload(decrypt_capture(str(pcap_path), keylog))
+        return
+    # Only --keylog-name remains (the opening guard ensured one was given).
+    text = keystore.load(keylog_name) if keylog_name else None
+    if text is None:
+        result.tls_decryption = to_payload(TlsDecryptionResult(
+            status="error",
+            detail=f"no stored keylog named '{keylog_name}' (see `packetiq tls-keys list`)"))
+        return
+    with keystore.materialized(text) as path:
+        result.tls_decryption = to_payload(decrypt_capture(str(pcap_path), path))
+
+
+def _print_tls_decryption(payload) -> None:
+    """Render the opt-in TLS-decryption panel from the decryptor payload."""
+    from packetiq.copilot.tls_decrypt import tls_decrypt_lines
+
+    lines = tls_decrypt_lines(payload)
+    if not lines:
+        return
+    ui.print_section("TLS DECRYPTION", "authorised, opt-in")
+    for line in lines:
+        ui.print_status(f"  {line}", "info")
+
+
+@main.group("ti-keys")
+def ti_keys() -> None:
+    """Manage threat-intel API keys (stored in the OS keyring; never printed)."""
+
+
+@ti_keys.command("list")
+def ti_keys_list() -> None:
+    """Show which providers have an API key configured (not the keys themselves)."""
+    from packetiq.threatintel import keyvault
+
+    for provider in keyvault.known_providers():
+        state = "configured" if keyvault.configured(provider) else "not set"
+        ui.print_status(f"{provider}: {state}", "info")
+
+
+@ti_keys.command("set")
+@click.argument("provider")
+def ti_keys_set(provider: str) -> None:
+    """Store PROVIDER's API key securely (prompts without echoing it)."""
+    import keyring.errors
+
+    from packetiq.threatintel import keyvault
+
+    if provider not in keyvault.known_providers():
+        ui.print_status(f"Unknown provider '{provider}'. Known: "
+                        f"{', '.join(keyvault.known_providers())}.", "error")
+        return
+    key = click.prompt(f"{provider} API key", hide_input=True)
+    try:
+        keyvault.set_key(provider, key)
+    except keyring.errors.KeyringError as exc:
+        ui.print_status(f"Could not store the key in the OS keyring "
+                        f"({exc.__class__.__name__}); export the environment variable "
+                        f"instead.", "error")
+        return
+    ui.print_status(f"Stored the {provider} API key in the OS keyring.", "ok")
+
+
+@ti_keys.command("remove")
+@click.argument("provider")
+def ti_keys_remove(provider: str) -> None:
+    """Remove PROVIDER's API key from the OS keyring."""
+    from packetiq.threatintel import keyvault
+
+    if keyvault.delete_key(provider):
+        ui.print_status(f"Removed the {provider} API key from the OS keyring.", "ok")
+    else:
+        ui.print_status(f"No {provider} API key was stored in the OS keyring.", "info")
+
+
+@main.group("tls-keys")
+def tls_keys() -> None:
+    """Manage stored TLS keylogs (secrets go in the OS keyring; only names listed)."""
+
+
+@tls_keys.command("list")
+def tls_keys_list() -> None:
+    """Show the names of stored keylogs (never the secrets)."""
+    from packetiq.tlsdecrypt import keystore
+
+    stored = keystore.names()
+    if not stored:
+        ui.print_status("No TLS keylogs stored.", "info")
+        return
+    for name in stored:
+        ui.print_status(name, "info")
+
+
+@tls_keys.command("set")
+@click.argument("name")
+@click.option("--file", "keylog_file", required=True,
+              type=click.Path(exists=True, dir_okay=False),
+              help="Path to the SSLKEYLOGFILE to store under NAME.")
+def tls_keys_set(name: str, keylog_file: str) -> None:
+    """Store the keylog at --file under NAME in the OS keyring."""
+    import keyring.errors
+
+    from packetiq.tlsdecrypt import keystore
+    from packetiq.tlsdecrypt.keylog import parse_keylog
+
+    with open(keylog_file, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    info = parse_keylog(text)
+    if info.secrets == 0:
+        ui.print_status("That file holds no usable TLS secrets; nothing stored.", "error")
+        return
+    try:
+        keystore.store(name, text)
+    except keyring.errors.KeyringError as exc:
+        ui.print_status(f"Could not store the keylog in the OS keyring "
+                        f"({exc.__class__.__name__}); it may be too large for this backend. "
+                        f"Use --keylog <file> at analysis time instead.", "error")
+        return
+    ui.print_status(f"Stored keylog '{name}' ({info.secrets} secret(s)) in the OS keyring.", "ok")
+
+
+@tls_keys.command("remove")
+@click.argument("name")
+def tls_keys_remove(name: str) -> None:
+    """Remove a stored keylog from the OS keyring."""
+    from packetiq.tlsdecrypt import keystore
+
+    if keystore.remove(name):
+        ui.print_status(f"Removed stored keylog '{name}'.", "ok")
+    else:
+        ui.print_status(f"No stored keylog named '{name}'.", "info")
 
 
 @main.command("crack")
@@ -1438,7 +1650,16 @@ def report(pcap_file: str, out: str, alert: bool, provider: str, model: str):
                    "give the copilot the recovered password, commands and flag.")
 @click.option("--wordlist", "-w", type=click.Path(exists=True, dir_okay=False), default=None,
               help="Wordlist for --crack (default: the bundled common-password list).")
-def chat(pcap_file: str, provider: str, model: str, do_crack: bool, wordlist: str | None):
+@click.option("--threat-intel", "do_ti", is_flag=True, default=False,
+              help="Opt-in: cross-reference the capture's indicators against the bundled "
+                   "feeds and any configured live providers before the copilot runs.")
+@click.option("--keylog", "keylog", type=click.Path(exists=True, dir_okay=False), default=None,
+              help="Opt-in: decrypt TLS with this SSLKEYLOGFILE before the copilot runs "
+                   "(needs tshark; keys stay on this host).")
+@click.option("--keylog-name", "keylog_name", default=None,
+              help="Opt-in: decrypt TLS using a keylog stored with `packetiq tls-keys`.")
+def chat(pcap_file: str, provider: str, model: str, do_crack: bool, wordlist: str | None,
+         do_ti: bool, keylog: str | None, keylog_name: str | None):
     """
     Run full analysis then open an AI chat session about the PCAP.
 
@@ -1461,6 +1682,12 @@ def chat(pcap_file: str, provider: str, model: str, do_crack: bool, wordlist: st
     _print_reconstruction(result)
     _print_domain_resolutions(result, events)
     _print_credential_exposure(result)
+    _apply_threat_intel(result, do_ti)
+    _print_threat_intel(result.threat_intel)
+    _apply_investigation_graph(result, events, chains)
+    _print_investigation_graph(result.investigation_graph)
+    _apply_tls_decryption(result, pcap_path, keylog, keylog_name)
+    _print_tls_decryption(result.tls_decryption)
 
     ui.print_section("AI COPILOT", "loading analysis context")
 

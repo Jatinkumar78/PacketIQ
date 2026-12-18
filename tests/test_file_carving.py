@@ -661,6 +661,13 @@ def test_a_reassembled_but_unidentifiable_stream_is_counted_not_carved():
     assert summary["unidentified"] == 1
 
 
+def test_a_carved_file_carries_its_forensics():
+    # The carve attaches a forensic summary (entropy + MIME) to every file record.
+    f = _carve_acc(_http_response(PE_FILE)).summary()["files"][0]
+    assert f["forensics"]["mime_type"] == "application/vnd.microsoft.portable-executable"
+    assert "entropy" in f["forensics"]
+
+
 def test_response_content_length_reads_every_shape():
     f = file_carver._response_content_length
     assert f(b"HTTP/1.1 200 OK\r\nContent-Length: 123\r\n\r\nbody") == 123

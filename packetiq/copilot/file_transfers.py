@@ -81,6 +81,9 @@ def file_transfers_section(file_transfers: dict | None) -> str:
         for s in f.get("strings") or []:
             lines.append(f"        embedded string : {s}")
 
+        for line in forensic_lines(f):
+            lines.append(f"        {line}")
+
         # The pre-computed answer: the digest paired with the host:port the file
         # came from, in the two phrasings the question uses.
         endpoint = _endpoint(f)
@@ -99,3 +102,28 @@ def file_transfers_payload(file_transfers: dict | None) -> dict:
         "files": files,
         "skipped_flows": int((file_transfers or {}).get("skipped_flows") or 0),
     } if files else {}
+
+
+def forensic_lines(f: dict) -> list[str]:
+    """Human-readable file-forensics lines for a carved file record — entropy, MIME,
+    and (for a PE) its structure — shared by the CLI panel and the copilot context so
+    they never disagree. Empty when the record carries no forensics."""
+    fo = f.get("forensics") or {}
+    if not fo:
+        return []
+    flags = fo.get("flags") or []
+    lines = [
+        f"Entropy {fo.get('entropy')}/8.0" + (f" — {flags[0]}" if flags else ""),
+        f"MIME {fo.get('mime_type', '')}",
+    ]
+    pe = fo.get("pe")
+    if pe:
+        lines.append(f"PE {pe.get('machine', '')}, "
+                     f"signed={'yes' if pe.get('signed') else 'no'} (cert table present, not verified), "
+                     f"compiled {pe.get('compile_time_utc', '')}")
+        notable = pe.get("notable_imports") or []
+        if notable:
+            lines.append(f"PE notable APIs imported: {', '.join(notable)}")
+        for indicator in (pe.get("indicators") or [])[:3]:
+            lines.append(f"PE indicator: {indicator}")
+    return lines

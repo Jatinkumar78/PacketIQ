@@ -28,13 +28,32 @@ def _set_user_version(conn: Connection, version: int) -> None:
     conn.exec_driver_sql(f"PRAGMA user_version = {int(version)}")
 
 
+def _has_column(conn: Connection, table: str, column: str) -> bool:
+    """Whether ``table`` already has ``column`` (table name is a literal, never user
+    input). Lets an ``ADD COLUMN`` migration be a no-op on a database that already
+    has the column — the case for any database first created under a later model."""
+    rows = conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+    return any(row[1] == column for row in rows)
+
+
 def _m0001_initial(conn: Connection) -> None:
     """v1 — create the full Phase 1 evidence schema."""
     Base.metadata.create_all(bind=conn)
 
 
+def _m0002_file_forensics(conn: Connection) -> None:
+    """v2 — add ``evidence_file.forensics`` (JSON: entropy, MIME, PE structure).
+
+    A database created fresh under the current model already has the column
+    (``create_all`` in v1 builds the current ``EvidenceFile``), so this only adds it
+    to a database that was first created under v1 — the real point of the runner.
+    """
+    if not _has_column(conn, "evidence_file", "forensics"):
+        conn.exec_driver_sql("ALTER TABLE evidence_file ADD COLUMN forensics JSON")
+
+
 # Ordered: index ``i`` upgrades version ``i`` to version ``i + 1``.
-MIGRATIONS: list[Callable[[Connection], None]] = [_m0001_initial]
+MIGRATIONS: list[Callable[[Connection], None]] = [_m0001_initial, _m0002_file_forensics]
 
 #: The schema version a fully-migrated database reports.
 SCHEMA_VERSION = len(MIGRATIONS)

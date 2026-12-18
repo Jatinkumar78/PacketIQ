@@ -192,6 +192,18 @@ class ExtractionResult:
     # commands and the flag. Empty unless the user asked for the offline step.
     offline: dict = field(default_factory=dict)
 
+    # Threat-intel aggregation (opt-in, --threat-intel): per-indicator verdicts from
+    # the bundled feeds and any configured live providers. Empty unless opted in.
+    threat_intel: dict = field(default_factory=dict)
+
+    # Investigation graph (3.0 Phase 5): typed entities + provenance-tagged relationships
+    # synthesised from this capture. Populated by the analyze/web paths from build_graph.
+    investigation_graph: dict = field(default_factory=dict)
+
+    # Authorised TLS decryption (3.0 Phase 6, opt-in --keylog): the TLS flows and the
+    # application data recovered with a user-supplied SSLKEYLOGFILE. Empty unless opted in.
+    tls_decryption: dict = field(default_factory=dict)
+
     arp_request_targets: dict = field(default_factory=dict)
     # sender IP → number of ARP requests it sent
     arp_request_counts: dict = field(default_factory=dict)

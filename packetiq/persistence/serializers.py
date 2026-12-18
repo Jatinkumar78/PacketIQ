@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+from packetiq.investigation import build_graph
 from packetiq.reconstruction import classify_file
 
 
@@ -163,46 +164,45 @@ def file_rows(file_transfers) -> list[dict]:
                 "malware_label": f.get("malware_label", ""),
                 "malware_source": f.get("malware_source", ""),
                 "reconstruction_status": classify_file(f).value,
+                "forensics": f.get("forensics", {}) or {},
             }
         )
     return rows
 
 
-def entity_rows(events, file_transfers) -> list[dict]:
-    """Observed, deduplicated entities derived from the events and carved files.
+def _node_row(node) -> dict:
+    """One ``evidence_entity`` row from an investigation-graph node."""
+    return {
+        "entity_type": node.type,
+        "value": node.value,
+        "label": node.label or "",
+        "observed": bool(node.observed),
+        "attributes": _json_safe(node.attributes or {}),
+    }
 
-    Phase 1 records only what was directly observed: the IP addresses that appear
-    on events, and the carved files keyed by SHA-256. No inference, no edges.
+
+def _edge_row(edge) -> dict:
+    """One relationship row, naming its endpoints by (type, value) so the repository can
+    resolve them to the freshly-inserted entity ids."""
+    return {
+        "src_type": edge.src_type,
+        "src_value": edge.src_value,
+        "dst_type": edge.dst_type,
+        "dst_value": edge.dst_value,
+        "rel_type": edge.rel_type,
+        "observed": bool(edge.observed),
+        "attributes": _json_safe(edge.attributes or {}),
+    }
+
+
+def graph_rows(result, events, chains=None) -> tuple[list[dict], list[dict]]:
+    """Entities and relationships for the evidence store, from the investigation graph
+    (Phase 5).
+
+    Entities are the graph's typed, deduplicated nodes (ip / host / domain / user / file);
+    relationships are its typed edges, each carrying a provenance flag (``observed`` vs
+    inferred). The graph only ever records values an extractor or the engine already
+    produced, so this fabricates nothing — it structures what was observed.
     """
-    seen: set = set()
-    rows: list[dict] = []
-
-    def _add(entity_type: str, value, label: str = "", attributes: dict | None = None) -> None:
-        value = str(value or "")
-        if not value:
-            return
-        key = (entity_type, value)
-        if key in seen:
-            return
-        seen.add(key)
-        rows.append(
-            {
-                "entity_type": entity_type,
-                "value": value,
-                "label": label or "",
-                "observed": True,
-                "attributes": attributes or {},
-            }
-        )
-
-    for e in events:
-        _add("ip", e.src_ip)
-        _add("ip", e.dst_ip)
-    for f in file_rows(file_transfers):
-        _add(
-            "file",
-            f["sha256"],
-            label=f["malware_label"] or f["file_type"],
-            attributes={"name": f["name"], "size": f["size"], "sha256": f["sha256"]},
-        )
-    return rows
+    graph = build_graph(result, events, chains)
+    return ([_node_row(n) for n in graph.nodes], [_edge_row(e) for e in graph.edges])

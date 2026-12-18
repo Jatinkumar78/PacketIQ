@@ -7,8 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 Work towards PacketIQ 3.0, built additively: these phases change nothing about
 how analysis runs — `analyze`, `report` and the web app behave exactly as in
-2.0.0 — they add a persistent evidence store and a reconstruction-status layer
-on top of the existing in-memory results.
+2.0.0 — they add a persistent evidence store, a reconstruction-status layer,
+file forensics and an opt-in threat-intelligence aggregator on top of the
+existing in-memory results.
 
 ### Added — evidence store (3.0 Phase 1)
 
@@ -53,18 +54,121 @@ on top of the existing in-memory results.
 - No new dependency, no new PCAP pass and no schema migration: the summary rides
   the one carve the file carver already performs.
 
+### Added — file forensics (3.0 Phase 3)
+
+- **File-forensics layer** (`packetiq/forensics/`): over the bytes the carver already
+  reassembled (no new pass over the capture), it records Shannon **entropy**, a **MIME**
+  type, and — for a PE/EXE — its **structure** via `pefile`: sections (with per-section
+  entropy and characteristics), imported DLLs and symbols (notable APIs flagged),
+  whether an Authenticode **certificate table is present** (not that the signature is
+  valid — PacketIQ does not verify the chain), the compile timestamp (author-controllable)
+  and the machine / DLL flags.
+- **Honest flags, not verdicts:** a high whole-file entropy reading is flagged only for a
+  type whose content is not already compressed/encrypted; a PE section that is
+  writable+executable or high-entropy is reported as an indicator.
+- **Persisted** to a new `evidence_file.forensics` column via the evidence store's
+  **first real schema migration** (v2) — an idempotent `ADD COLUMN` that upgrades an
+  existing v1 database and is a no-op on one created fresh.
+- **Surfaced** in the CLI `FILE TRANSFERS` panel, the web Files panel, the copilot
+  context (so the assistant can answer "is it signed / what does it import / how packed
+  is it") and the evidence-store detail.
+- `pefile>=2023.2.7` added to runtime dependencies (pure-Python, no C libraries), in
+  lockstep across `pyproject.toml` and `requirements.txt`.
+
+### Added — threat intelligence aggregator (3.0 Phase 4)
+
+- **Threat-intel layer** (`packetiq/threatintel/`): a provider abstraction **over** the
+  existing offline feed layer that cross-references the capture's own indicators —
+  carved-file **SHA-256** first, then external IPs, then resolved domains — against the
+  bundled feeds and any configured live providers, and reports an **honest consensus**
+  (malicious iff *any* provider flagged it, every per-source verdict kept).
+- **Opt-in only.** A lookup discloses an indicator to a third party, so it never runs in
+  the default `analyze`: it is a `--threat-intel` flag on `analyze` / `chat` and a
+  `POST /api/threat-intel/{job}` endpoint behind a button in the new web Threat-Intel
+  panel. With no API keys configured, only the offline bundled feeds are queried.
+- **Providers in this slice:** the keyless offline `LocalFeedProvider` (the backbone,
+  over the bundled `IOCStore`), plus key-gated **VirusTotal** (API v3) and **AlienVault
+  OTX** (API v1), each coded to the vendor's documented contract.
+- **API keys** are read `env → OS keyring → .env` and managed by a new CLI `ti-keys`
+  group (`list` / `set` / `remove`); the hidden-input `set` never echoes the key, and keys
+  are **never committed or logged**. `keyring>=25.0` added (pure-Python), lockstep across
+  `pyproject.toml` and `requirements.txt`.
+- **Cache + rate limits:** a sqlite TTL cache (default 24 h) and a per-provider rate
+  limiter (VirusTotal defaults to the public tier's ~4/min).
+- **Surfaced** in the CLI `THREAT INTELLIGENCE` panel, the web panel, and **both** copilot
+  contexts (so the assistant can answer "did any feed flag this host / hash / domain").
+
+### Added — investigation graph (3.0 Phase 5)
+
+- **Investigation graph** (`packetiq/investigation/`): synthesises a typed
+  entity-relationship graph from values the pipeline already extracted — IPs, hosts,
+  domains, users and carved files as **nodes**; DNS answers, file transfers, authenticated
+  principals and detector findings as **edges**. It invents no data and leaves the default
+  analysis untouched beyond one new read-only view.
+- **Observed vs inferred, made explicit.** Raw wire facts (`resolved_to`, `served_file`,
+  `downloaded_file`, `authenticated_to`, `member_of`) are **observed** edges; the
+  `attacked` edge is **inferred** — it restates the detectors' reading of the traffic and
+  is marked so everywhere (`observed=False` in the store, `[inferred]` in text, a dashed
+  red edge in the UI) so no one mistakes a conclusion for an observation.
+- **Identity reconciliation:** a principal seen as `DOMAIN\user` (WinRM) and `user@REALM`
+  (Kerberos) folds to one user node, with both realm forms kept as separate domains.
+- **Persisted** into the `evidence_entity` + `evidence_relationship` tables (entities
+  flushed first, then edges resolved to their ids; `get_analysis` round-trips both). **No
+  schema migration** — the tables existed since v1.
+- **Surfaced** via the shared `copilot/investigation` formatter: a CLI `INVESTIGATION
+  GRAPH` panel (always on in `analyze` / `chat`), **both** copilot contexts, and a new web
+  **Investigation Graph** panel (a force-directed node-link diagram over a grouped
+  relationship table). **No new runtime dependency** — pure standard library.
+
+### Added — authorised TLS decryption (3.0 Phase 6)
+
+- **TLS decryption** (`packetiq/tlsdecrypt/`): decrypts TLS **only** when the operator
+  supplies the session's own key material (an `SSLKEYLOGFILE`-format NSS keylog). PacketIQ
+  does not break TLS — without the matching keys nothing is decrypted. Strictly opt-in: a
+  capture is analysed exactly as before unless a keylog is given.
+- **Done by `tshark`, linked by neither.** Decryption shells out to the Wireshark CLI
+  (`tshark`, GPLv2) over a fixed-argument, no-shell subprocess seam; no GPL code is linked
+  into PacketIQ. Absent `tshark` the status is `tshark_unavailable` and the rest of the
+  analysis is unaffected.
+- **Keys never leave the host.** Key material is held in the OS keyring (an on-disk index
+  stores **names only**, never secrets) and written to a `0600` temp file only for the
+  length of one `tshark` call, then deleted.
+- **Honest status, honest version.** One status per run (`ok` / `no_match` / `no_tls` /
+  `no_keys` / `tshark_unavailable` / `error`), and the negotiated version is read from
+  `tls.handshake.extensions.supported_version`, so a TLS 1.3 session is reported as TLS 1.3
+  rather than "1.2" from the legacy field. Decrypted HTTP exchanges are attached only to
+  streams that were actually TLS.
+- **Surfaced** via the shared `copilot/tls_decrypt` formatter: a CLI `TLS DECRYPTION` panel
+  with `--keylog` / `--keylog-name` on `analyze` / `chat`, a `tls-keys` CLI group
+  (`list` / `set` / `remove`), **both** copilot contexts, and a web
+  `POST /api/decrypt-tls/{job}` endpoint + opt-in panel. **No new runtime dependency** —
+  it reuses the `keyring` library already added in Phase 4.
+- **Verified end-to-end with real `tshark`** against a vendored TLS 1.3 fixture generated
+  in-memory (no sockets): package, CLI and web round-trip all decrypt `GET /secret` → `200`.
+  The one real-tshark test is skipped where tshark is absent (CI), and coverage never
+  depends on it.
+
 ### Notes / known limitations
 
 - Carved files now carry a real `COMPLETE` / `PARTIAL` reconstruction status
   (Phase 2). `ENCRYPTED` / `FAILED` are produced by the on-demand Follow-Stream
   classifier, not the whole-capture file pass, so a stored file summary shows
-  only `COMPLETE` / `PARTIAL` / `UNSUPPORTED`. The `evidence_relationship` table
-  is still defined-but-unpopulated (the investigation graph, Phase 5).
+  only `COMPLETE` / `PARTIAL` / `UNSUPPORTED`. The `evidence_entity` and
+  `evidence_relationship` tables are now populated by the investigation graph
+  (Phase 5); the graph is as rich as the capture and infers nothing to fill gaps.
 - Both the CLI `analyze` command and the web analyze flow persist to the store;
   the `zeek` / `netflow` input adapters and live capture do not yet.
 - The offline install bundle (`vendor/wheels/`) must be regenerated to include
-  SQLAlchemy before an air-gapped 3.0 install will resolve; online installs are
-  unaffected.
+  SQLAlchemy, pefile and keyring before an air-gapped 3.0 install will resolve;
+  online installs are unaffected. (Offline use keeps the full bundled-feed
+  threat-intel provider; only the optional live providers need keys.)
+- The threat-intel **live** providers (VirusTotal, OTX) are coded to their
+  documented APIs but are **not verified end-to-end** here — a real lookup needs a
+  user-supplied key and no live call is made in tests or development; the offline
+  `LocalFeedProvider` is the only path proven against real data. **Cisco Talos has
+  no public lookup API** and is intentionally not implemented. URLhaus, ThreatFox,
+  AbuseIPDB, Safe Browsing, Hybrid Analysis and OPSWAT are deferred to later
+  slices of the same framework.
 
 See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the full phase plan.
 

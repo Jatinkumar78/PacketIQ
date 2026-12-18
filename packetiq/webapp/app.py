@@ -26,7 +26,16 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
 # Cross-platform temp dir (works on Windows/macOS/Linux — never hardcode /tmp).
@@ -39,6 +48,10 @@ with contextlib.suppress(Exception):
 # Bounded upload size (env-overridable). Streamed to disk with an early abort so
 # a large/malicious upload cannot exhaust server memory (CWE-400).
 MAX_UPLOAD_MB = int(os.environ.get("PACKETIQ_MAX_UPLOAD_MB", "10240"))  # default 10 GB
+
+# An uploaded TLS keylog is tiny (a handful of KB); cap it so the decrypt endpoint
+# can never be made to buffer a large upload.
+_MAX_KEYLOG_BYTES = 8 * 1024 * 1024
 
 
 # Host allow-list for the DNS-rebinding / CSRF guard. Loopback + the TestClient
@@ -787,6 +800,10 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
         )
 
     _p("finalize", 99, "Finalising results…")
+    # Investigation graph (3.0 Phase 5): typed entities + provenance-tagged edges for the
+    # graph view and the copilot. Pure synthesis over values already extracted.
+    from packetiq.investigation import build_graph, to_payload
+    investigation_graph = to_payload(build_graph(result, events, chains))
     dur = max(0.0, result.capture_end - result.capture_start)
     dns_counts: dict = {}
     for q in result.dns_queries:
@@ -833,6 +850,7 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
                           "path": r.get("path", ""), "src": r.get("src", "")} for r in result.http_requests[:100]],
         "software_banners": getattr(result, "software_banners", []),
         "events":       [_ser_event(e) for e in events],
+        "investigation_graph": investigation_graph,
         "chains":       [_ser_chain(c) for c in chains],
         "timeline":     [_ser_tl(e) for e in tl.events[:400]],
         "activity_bar": {
@@ -873,6 +891,9 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
         # Passive-DNS resolution map {ip: [domains]} so the web copilot and the
         # Resolutions panel can answer "the domain from <C2 IP>".
         "dns_resolutions": getattr(result, "dns_resolutions", {}) or {},
+        # External (non-RFC1918) IPs the capture talked to, so the opt-in threat-intel
+        # aggregator can look them up on the web surface exactly as the CLI does.
+        "external_ips": sorted(getattr(result, "external_ips", set()) or set()),
         # Files carved out of the reassembled streams (name, URL, type, size,
         # MD5/SHA-1/SHA-256), so the web copilot and Files panel can answer "the
         # SHA-256 of the EXE from host:port" exactly as the CLI copilot does.
@@ -1389,6 +1410,30 @@ def _build_chat_context(result: dict) -> str:
     resolutions = resolutions_section(result.get("dns_resolutions"), _flagged)
     if resolutions:
         lines.append("\n" + resolutions)
+
+    # Threat intelligence (opt-in) — multi-source verdicts for the capture's
+    # indicators, present only once the analyst ran the Threat-intel action. Shared
+    # verbatim with the CLI copilot (`context_builder._threat_intel`).
+    from packetiq.copilot.threat_intel import threat_intel_section
+    threat_intel = threat_intel_section(result.get("threat_intel"))
+    if threat_intel:
+        lines.append("\n" + threat_intel)
+
+    # Investigation graph (Phase 5): typed entities + provenance-tagged relationships,
+    # built with every analysis. Shared verbatim with the CLI copilot
+    # (`context_builder._investigation`).
+    from packetiq.copilot.investigation import investigation_section
+    investigation = investigation_section(result.get("investigation_graph"))
+    if investigation:
+        lines.append("\n" + investigation)
+
+    # Authorised TLS decryption (opt-in, Phase 6): application data recovered from TLS
+    # with a user-supplied keylog. Shared verbatim with the CLI copilot
+    # (`context_builder._tls_decryption`).
+    from packetiq.copilot.tls_decrypt import tls_decrypt_section
+    tls_decryption = tls_decrypt_section(result.get("tls_decryption"))
+    if tls_decryption:
+        lines.append("\n" + tls_decryption)
 
     # Capture stats
     lines += [
@@ -4119,6 +4164,80 @@ def create_app() -> FastAPI:
         _attach_host_identity(result)
         _attach_file_transfers(result)
         _attach_resolutions(result)
+        return data
+
+    @app.post("/api/threat-intel/{job_id}")
+    async def threat_intel_endpoint(job_id: str):
+        """Opt-in threat intelligence: cross-reference the capture's own indicators
+        (carved-file hashes, external IPs, resolved domains) against the bundled feeds
+        and any configured live providers, then fold the result into the job so the
+        copilot and the Threat-intel panel can use it. A lookup sends an indicator to a
+        third party, so this runs only when the analyst asks; with no API keys
+        configured, only the offline bundled feeds are queried."""
+        if job_id not in _jobs or not _jobs[job_id].get("result"):
+            raise HTTPException(404, "Job not found or not complete.")
+        result = _jobs[job_id]["result"]
+        if result.get("threat_intel"):                   # already aggregated — idempotent
+            return result["threat_intel"]
+        loop = asyncio.get_running_loop()
+
+        from packetiq.threatintel import aggregate, to_payload
+
+        def _run() -> dict:
+            return to_payload(aggregate(result))
+
+        data = await loop.run_in_executor(None, _run)
+        result["threat_intel"] = data
+        return data
+
+    @app.post("/api/decrypt-tls/{job_id}")
+    async def decrypt_tls_endpoint(job_id: str,
+                                   keylog: UploadFile | None = File(None),
+                                   keylog_name: str | None = Form(None)):
+        """Opt-in authorised TLS decryption: decrypt the capture's TLS using a
+        user-supplied SSLKEYLOGFILE — uploaded here or stored via `tls-keys` — and
+        fold the result into the job so the copilot and the TLS panel can use it.
+        Runs the external tshark tool locally: no network, and an uploaded keylog is
+        read from a private temp file and never persisted."""
+        if job_id not in _jobs or not _jobs[job_id].get("result"):
+            raise HTTPException(404, "Job not found or not complete.")
+        result = _jobs[job_id]["result"]
+        paths = _job_pcap_paths(job_id)
+        if not paths:
+            raise HTTPException(410, "The capture file for this job is no longer available on disk.")
+
+        from packetiq.tlsdecrypt import decrypt_capture, keystore, to_payload
+        from packetiq.tlsdecrypt.models import TlsDecryptionResult
+
+        max_bytes = _MAX_KEYLOG_BYTES
+        if keylog is not None:
+            raw = await keylog.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise HTTPException(413, "Keylog file is too large.")
+            text = raw.decode("utf-8", "replace")
+        elif keylog_name:
+            stored = keystore.load(keylog_name)
+            if stored is None:
+                data = to_payload(TlsDecryptionResult(
+                    status="error", detail=f"no stored keylog named '{keylog_name}'"))
+                result["tls_decryption"] = data
+                return data
+            text = stored
+        else:
+            raise HTTPException(400, "Provide a keylog file or a keylog_name.")
+
+        note = "" if len(paths) == 1 else f" (decrypted the first of {len(paths)} captures)"
+        loop = asyncio.get_running_loop()
+
+        def _run() -> dict:
+            with keystore.materialized(text) as kpath:
+                payload = to_payload(decrypt_capture(paths[0], kpath))
+            if note:
+                payload["detail"] = (payload.get("detail", "") + note).strip()
+            return payload
+
+        data = await loop.run_in_executor(None, _run)
+        result["tls_decryption"] = data
         return data
 
     @app.get("/api/chat/{job_id}/status")

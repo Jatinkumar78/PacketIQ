@@ -14,7 +14,10 @@ from datetime import datetime
 from packetiq.copilot.credentials import credential_exposure_section
 from packetiq.copilot.file_transfers import file_transfers_section
 from packetiq.copilot.host_identity import host_identity_section, open_ports_from_exposure
+from packetiq.copilot.investigation import investigation_section
 from packetiq.copilot.resolutions import resolutions_section
+from packetiq.copilot.threat_intel import threat_intel_section
+from packetiq.copilot.tls_decrypt import tls_decrypt_section
 from packetiq.correlation.models import AttackChain
 from packetiq.detection.models import DetectionEvent
 from packetiq.extractor.data_extractor import ExtractionResult
@@ -72,6 +75,9 @@ def build_context(
     sections.append(_remote_management(result))
     sections.append(_http_activity(result))
     sections.append(_ioc_summary(result, events, chains))
+    sections.append(_threat_intel(result))
+    sections.append(_investigation(result))
+    sections.append(_tls_decryption(result))
 
     return "\n\n".join(s for s in sections if s.strip())
 
@@ -441,6 +447,36 @@ def _file_transfers(result: ExtractionResult) -> str:
     two answer a file-hash question identically. See `packetiq.copilot.file_transfers`.
     """
     return file_transfers_section(getattr(result, "file_transfers", None))
+
+
+def _threat_intel(result: ExtractionResult) -> str:
+    """Opt-in multi-source threat-intel verdicts for the capture's indicators — the
+    bundled feeds plus any configured live providers. Empty unless the user opted in.
+
+    Shared verbatim with the web copilot (`webapp.app._build_chat_context`). See
+    `packetiq.copilot.threat_intel`.
+    """
+    return threat_intel_section(getattr(result, "threat_intel", None))
+
+
+def _investigation(result: ExtractionResult) -> str:
+    """The investigation graph (Phase 5): typed entities and provenance-tagged
+    relationships synthesised from this capture. Empty until the analyze/web path builds it.
+
+    Shared verbatim with the web copilot (`webapp.app._build_chat_context`). See
+    `packetiq.copilot.investigation`.
+    """
+    return investigation_section(getattr(result, "investigation_graph", None))
+
+
+def _tls_decryption(result: ExtractionResult) -> str:
+    """Authorised TLS decryption (Phase 6): application data recovered from TLS with
+    a user-supplied keylog. Empty unless the user opted in with --keylog.
+
+    Shared verbatim with the web copilot (`webapp.app._build_chat_context`). See
+    `packetiq.copilot.tls_decrypt`.
+    """
+    return tls_decrypt_section(getattr(result, "tls_decryption", None))
 
 
 def _domain_resolutions(result: ExtractionResult, events: list[DetectionEvent]) -> str:

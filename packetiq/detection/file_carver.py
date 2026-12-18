@@ -186,6 +186,7 @@ class FileCarverAccumulator:
 
         store = _load_store()
         from packetiq.detection import yara_scan
+        from packetiq.forensics import analyze_bytes
         yara_on = yara_scan.available()
 
         for key, segs in self.segments.items():
@@ -239,6 +240,9 @@ class FileCarverAccumulator:
             declared_length = _response_content_length(stream) if is_http else None
             capped = self.sizes.get(key, 0) >= _MAX_STREAM_BYTES
             artifacts = _file_artifacts(body, ftype)
+            # File forensics (3.0 Phase 3): entropy, MIME and — for a PE — its
+            # structure (sections, imports, signing-table), from the body in hand.
+            forensics = analyze_bytes(body, ftype)
 
             records.append({
                 "name": req.get("filename", ""),
@@ -252,6 +256,7 @@ class FileCarverAccumulator:
                 "content_type": ctype,
                 "declared_length": declared_length,
                 "capped": capped,
+                "forensics": forensics,
                 "first_seen": ts,
                 "first_seen_utc": _utc(ts),
                 "malicious": bool(rep),

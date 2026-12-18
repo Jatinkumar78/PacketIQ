@@ -54,6 +54,8 @@ dependencies = [
     "cryptography>=50.0.0",          # 44.0.1 itself carries 10 advisories; 50.0.0 is clean
     "reportlab>=4.0.0",              # professional PDF SOC reports (offline, pure-Python)
     "sqlalchemy>=2.0.0",             # evidence store ORM + migrations (3.0); 2.0 is the modern API baseline, no open advisories
+    "pefile>=2023.2.7",              # PE/EXE structural forensics (3.0); pure-Python, no C deps
+    "keyring>=25.0",                 # OS-keyring storage for threat-intel API keys (3.0); pure-Python
 ]
 
 classifiers = [
