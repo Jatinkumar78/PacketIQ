@@ -3,7 +3,7 @@ name: Release
 # Everything outward-facing happens here, and only when a version tag is pushed.
 # ci.yml runs the tests on every branch and pull request and writes nothing; this
 # file is the publish step it deliberately leaves out: the GitHub Release and the
-# container image. Tagging `v2.0.0` (see docs/RELEASE.md) is what triggers it.
+# container image. Tagging `v3.0.0` (see docs/RELEASE.md) is what triggers it.
 on:
   push:
     tags:
@@ -34,7 +34,7 @@ jobs:
           python -m pip install --upgrade pip build
           python -m build
 
-      # The tag is v2.0.0 and the CHANGELOG heading is "## [2.0.0] — …". Pull that
+      # The tag is v3.0.0 and the CHANGELOG heading is "## [3.0.0] — …". Pull that
       # one section out and use it verbatim as the release body, so the notes are
       # the changelog entry rather than an auto-generated list of commit subjects.
       - name: Extract the changelog section for this tag

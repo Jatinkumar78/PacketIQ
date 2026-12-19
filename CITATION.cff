@@ -31,8 +31,8 @@ authors:
   - family-names: Kumar
     given-names: Jatin
     affiliation: "Birmingham City University"
-version: 2.0.0
-date-released: "2026-12-09"
+version: 3.0.0
+date-released: "2026-12-19"
 license: MIT
 repository-code: "https://github.com/Jatinkumar78/PacketIQ"
 url: "https://github.com/Jatinkumar78/PacketIQ"

@@ -2,12 +2,13 @@
 
 ## Supported version
 
-PacketIQ is at **v2.0.0**. Security fixes land on the latest release.
+PacketIQ is at **v3.0.0**. Security fixes land on the latest release.
 
 | Version | Supported | Note |
 |---|---|---|
-| 2.0.0 | ✅ | the current release; requires Python 3.11+ |
-| 1.1.0 | ⚠️ | superseded by 2.0.0 — upgrade to the latest release |
+| 3.0.0 | ✅ | the current release; requires Python 3.11+ |
+| 2.0.0 | ⚠️ | superseded by 3.0.0 — upgrade to the latest release |
+| 1.1.0 | ❌ | superseded; upgrade to the latest release |
 | 1.0.0 | ❌ | runs on Python 3.9/3.10, where several dependencies have no patched release — see *Why the floor is Python 3.11* below |
 
 ## Reporting a vulnerability
@@ -81,11 +82,12 @@ and `requirements.txt`, re-checked by **`pip-audit`** in CI on every push. Each 
 was verified against the advisory database *at the floor version itself*, not at
 whatever a fresh resolve happens to pick, so a constrained or locked install gets the
 same guarantee as a default one. Audited from a freshly built virtualenv on
-**2026-11-15**, and unchanged for **2.0.0** (2026-12-09) because no declared
-dependency moved between the two releases: the runtime closure and the development
-closure each report **no known vulnerabilities**, and CI re-runs the blocking
-runtime audit on every push. The runtime
-audit is **blocking**, so a finding fails the build. Resolved versions and findings
+**2026-11-15** (carried forward to **2.0.0**, 2026-12-09, when no declared dependency
+had moved; both the runtime and development closures reported **no known
+vulnerabilities**). **PacketIQ 3.0 adds runtime dependencies** — SQLAlchemy, pefile
+and keyring — each pinned to a security-patched floor. The runtime `pip-audit` step
+is **blocking** and re-resolves and audits the closure on every push, so a new
+advisory fails the build rather than shipping. Resolved versions and findings
 are recorded in
 [docs/security_audit/pip_audit.txt](docs/security_audit/pip_audit.txt).
 
@@ -126,7 +128,7 @@ advisory in it should not wedge the pipeline for everyone.
 
 Static analysis uses **bandit**, run over `packetiq/` at its strictest setting
 (`--severity-level low --confidence-level low`, so nothing is filtered out). As of
-**2026-12-09** it reports **no issues at any severity** across 24,770 lines, which
+**2026-12-19** it reports **no issues at any severity** across 29,141 lines, which
 is why that step is **blocking** too. Sixteen checks are suppressed by fourteen targeted
 `# nosec BXXX` comments (two cover two checks each), each with a written
 justification; there are no blanket

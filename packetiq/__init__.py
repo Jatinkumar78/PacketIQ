@@ -8,7 +8,7 @@ that goes stale.
 import logging as _logging
 import warnings as _warnings
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"
 __author__ = "PacketIQ"
 
 

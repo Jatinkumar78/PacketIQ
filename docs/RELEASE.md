@@ -1,6 +1,6 @@
 # Releasing PacketIQ
 
-PacketIQ is versioned **2.0.0** and packaged with modern **PEP 621** metadata in
+PacketIQ is versioned **3.0.0** and packaged with modern **PEP 621** metadata in
 `pyproject.toml` (there is no `setup.py`). Building produces a standard wheel and
 sdist that install with `pip` anywhere.
 
@@ -8,7 +8,7 @@ sdist that install with `pip` anywhere.
 
 ```bash
 python -m pip install build
-python -m build                       # writes dist/packetiq-2.0.0-py3-none-any.whl + .tar.gz
+python -m build                       # writes dist/packetiq-3.0.0-py3-none-any.whl + .tar.gz
 ```
 
 The wheel bundles all runtime data (threat-intel feeds, YARA rules, JA3 blocklist,
@@ -19,8 +19,8 @@ virtualenv and running `packetiq analyze` end-to-end.
 ## Verify before releasing
 
 ```bash
-pip install dist/packetiq-2.0.0-py3-none-any.whl   # into a fresh venv
-packetiq --version                                 # → PacketIQ 2.0.0
+pip install dist/packetiq-3.0.0-py3-none-any.whl   # into a fresh venv
+packetiq --version                                 # → PacketIQ 3.0.0
 packetiq analyze samples/demo_attack.pcap          # smoke test
 pytest -q                                          # full suite
 python tools/validate.py --suite --min-recall 1.0 --min-precision 1.0
@@ -46,20 +46,20 @@ and the per-release entries in `CHANGELOG.md` alone: they record what was
 measured on the day, and rewriting them would turn a baseline into a guess.
 
 
-### Result of that checklist for 2.0.0 (2026-12-09)
+### Result of that checklist for 3.0.0 (2026-12-19)
 
-The current baseline, on macOS 27.2.1 arm64 / CPython 3.12.13:
+The current baseline, on macOS (Darwin 27.2) arm64 / CPython 3.12.13:
 
 | Check | Result |
 |---|---|
 | `ruff check packetiq tools tests` | clean (`target-version = "py311"`) |
-| `mypy packetiq` | clean, 105 source files, `python_version = "3.11"` |
-| `pytest` with `--cov-fail-under=100` | **2,615 passed**, 100.00% of 14,546 statements |
-| `bandit -r packetiq --severity-level low --confidence-level low` | no issues at any severity, 24,770 lines |
-| `pip-audit` (runtime closure, fresh venv) | no advisories against any PacketIQ dependency (the floors are unchanged from 1.1.0) |
+| `mypy packetiq` | clean, 149 source files, `python_version = "3.11"` |
+| `pytest` with `--cov-fail-under=100` | **2,924 passed**, 100.00% of 17,000 statements |
+| `bandit -r packetiq --severity-level low --confidence-level low` | no issues at any severity, 29,141 lines |
+| `pip-audit` (runtime closure, fresh venv) | runtime floors pinned to security-patched versions; the **blocking** CI step re-resolves and audits the closure on every push (not re-run in this offline checklist) |
 | `validate.py --suite` regression gate | GATE PASSED (100% recall, 100% precision) |
-| `validate.py --manifest` (real CTU-13) | re-verified on the 9 captures present locally: 100% recall, the same single label-artifact false positive, no new false positives from the 2.0.0 detectors |
-| `benchmark.py --demo --packets 20000` | ~2,850 pkts/s (a point measurement; the dev box was under concurrent load, so not comparable to 1.1.0's quiet-machine figure) |
+| `validate.py --manifest` (real CTU-13) | the CTU-13 captures are not present in this environment — re-verify against the manifest when cutting the release |
+| `benchmark.py --demo --packets 20000` | ~2,891 pkts/s (a point measurement; the dev box was under concurrent load, so not comparable to a quiet-machine figure) |
 | `analyze samples/demo_attack.pcap` | 39 events, 5 chains, risk 100/100 |
 
 Detection grew from 18 to **34 event types across 21 detector modules** since 1.1.0 — the whole
@@ -172,10 +172,10 @@ reason this is a checklist item rather than a thing to remember.
 Releases are automated by [`.github/workflows/release.yml`](../.github/workflows/release.yml),
 triggered by pushing a `v*` tag. Tag the release commit and push the tag; the workflow builds the
 wheel + sdist, publishes the GitHub Release with the matching `CHANGELOG.md` section as its notes,
-and builds and pushes the container image to `ghcr.io/jatinkumar78/packetiq` (`:2.0.0` and `:latest`):
+and builds and pushes the container image to `ghcr.io/jatinkumar78/packetiq` (`:3.0.0` and `:latest`):
 
 ```bash
-git tag -a v2.0.0 -m "PacketIQ 2.0.0"
+git tag -a v3.0.0 -m "PacketIQ 3.0.0"
 git push origin main --tags
 ```
 
@@ -183,8 +183,8 @@ To cut one by hand instead (with `gh` installed locally), the equivalent is:
 
 ```bash
 python -m build
-gh release create v2.0.0 dist/* \
-  --title "PacketIQ 2.0.0" \
+gh release create v3.0.0 dist/* \
+  --title "PacketIQ 3.0.0" \
   --notes-file CHANGELOG.md
 ```
 
@@ -325,7 +325,7 @@ cd /tmp && /path/to/PacketIQ/.venv/bin/packetiq version   # resolves from anywhe
 ```
 
 (Two forms, both valid: `packetiq version` prints the banner and the full build
-block, while `packetiq --version` / `-V` prints the bare `PacketIQ 2.0.0` line that
+block, while `packetiq --version` / `-V` prints the bare `PacketIQ 3.0.0` line that
 scripts and packagers expect. Both read `packetiq.__version__`, so neither can
 drift from the packaged metadata.)
 

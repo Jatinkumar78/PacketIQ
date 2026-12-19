@@ -3,7 +3,7 @@
 All notable changes to PacketIQ are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [3.0.0] — 2026-12-19
 
 ### Fixed — threat-intel feed refresh (abuse.ch API migration)
 
@@ -28,7 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   lists only real accounts.
 - **Feeds-status CLI hint fixed** where Rich markup swallowed a literal `[section]` in a message.
 
-Work towards PacketIQ 3.0, built additively: these phases change nothing about
+PacketIQ 3.0 is built additively: these phases change nothing about
 how analysis runs — `analyze`, `report` and the web app behave exactly as in
 2.0.0 — they add a persistent evidence store, a reconstruction-status layer,
 file forensics and an opt-in threat-intelligence aggregator on top of the
