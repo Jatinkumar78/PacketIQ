@@ -31,20 +31,41 @@ class IntelCache:
         self.path = path or default_path()
         self.ttl = ttl
         self._now = now
-        if self.path != ":memory:":
-            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.path)
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS verdicts ("
-            "provider TEXT, kind TEXT, indicator TEXT, fetched REAL, payload TEXT, "
-            "PRIMARY KEY (provider, kind, indicator))")
-        self._conn.commit()
+        # Best-effort, like the evidence store: the cache only saves re-spending a
+        # free-tier quota, so an unwritable path (read-only HOME/rootfs, locked DB)
+        # must degrade to "no cache", never crash the threat-intel lookup.
+        self._conn: sqlite3.Connection | None = None
+        try:
+            if self.path != ":memory:":
+                Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(self.path)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS verdicts ("
+                "provider TEXT, kind TEXT, indicator TEXT, fetched REAL, payload TEXT, "
+                "PRIMARY KEY (provider, kind, indicator))")
+            conn.commit()
+            self._conn = conn
+        except (sqlite3.Error, OSError):
+            self._conn = None
+
+    def _execute(self, sql: str, params: tuple, *, commit: bool = False):
+        """Run one statement best-effort; a disabled or failing cache is a no-op."""
+        if self._conn is None:
+            return None
+        try:
+            cur = self._conn.execute(sql, params)
+            if commit:
+                self._conn.commit()
+            return cur
+        except sqlite3.Error:
+            return None
 
     def get(self, provider: str, kind: str, indicator: str) -> dict | None:
-        row = self._conn.execute(
+        cur = self._execute(
             "SELECT fetched, payload FROM verdicts "
             "WHERE provider=? AND kind=? AND indicator=?",
-            (provider, kind, indicator)).fetchone()
+            (provider, kind, indicator))
+        row = cur.fetchone() if cur is not None else None
         if row is None:
             return None
         fetched, payload = row
@@ -53,10 +74,10 @@ class IntelCache:
         return json.loads(payload)
 
     def put(self, provider: str, kind: str, indicator: str, payload: dict) -> None:
-        self._conn.execute(
+        self._execute(
             "INSERT OR REPLACE INTO verdicts VALUES (?,?,?,?,?)",
-            (provider, kind, indicator, self._now(), json.dumps(payload)))
-        self._conn.commit()
+            (provider, kind, indicator, self._now(), json.dumps(payload)), commit=True)
 
     def close(self) -> None:
-        self._conn.close()
+        if self._conn is not None:
+            self._conn.close()

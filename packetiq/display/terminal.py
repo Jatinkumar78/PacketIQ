@@ -9,6 +9,7 @@ from datetime import datetime
 from rich import box
 from rich.align import Align
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
@@ -88,7 +89,9 @@ class TerminalUI:
             "loading": ("[bold cyan]~[/bold cyan]", "cyan"),
         }
         icon, color = icons.get(status, icons["info"])
-        self.console.print(f"  {icon}  [{color}]{msg}[/{color}]")
+        # ``msg`` is data (feed names, paths, hints like "[enrichment]") — escape it
+        # so a literal bracket is shown, not swallowed as a Rich markup tag.
+        self.console.print(f"  {icon}  [{color}]{escape(msg)}[/{color}]")
 
     def print_key_value(self, key: str, value: str, color: str = "green"):
         self.console.print(f"  [dim]├─[/dim] [dim white]{key}:[/dim white] [bold {color}]{value}[/bold {color}]")

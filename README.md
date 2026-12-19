@@ -60,7 +60,7 @@
 **PacketIQ** is a defensive network-forensics platform for SOC analysts, threat hunters and incident responders. Feed it a packet capture (`.pcap` / `.pcapng` / `.cap`), a **Zeek `conn.log`**, a **NetFlow / IPFIX export**, or a **live interface**, and it produces a complete, evidence-backed analysis:
 
 - **34 detection types** (across 21 detector modules) spanning recon, brute force, C2 beaconing, NetSupport RAT C2, DNS/ICMP tunneling and reconstruction, credential exposure, TLS fingerprinting, file transfers, multi-layer payload decoding, HTTP deep inspection and exploitation
-- **Real threat-intel enrichment** — every IP and domain is checked against real OSINT feeds (abuse.ch, Tor, Spamhaus) bundled as dated snapshots and refreshable with `packetiq feeds update`
+- **Real threat-intel enrichment** — every IP and domain is checked against real OSINT feeds (abuse.ch, Tor, Spamhaus) bundled as dated snapshots and refreshable with `packetiq feeds update` (ThreatFox & MalwareBazaar need a free [abuse.ch Auth-Key](https://auth.abuse.ch/) since Oct 2026 — the bundled snapshots work without one)
 - **Attack-chain correlation** with **MITRE ATT&CK** and Lockheed-Martin kill-chain mapping
 - **Deployable detections** — pySigma-valid SIGMA rules, STIX 2.1 bundles, MISP push, evidence PCAP slices
 - **Three interfaces** — a rich terminal UI, a real-time FastAPI web app, and a local dashboard
@@ -343,11 +343,15 @@ PacketIQ ships **real, verbatim snapshots** of public OSINT feeds and matches ev
 | **Tor exit list** | Tor Project | Anonymised-source traffic |
 | **Spamhaus DROP** | Spamhaus | Hijacked / bad netblocks (CIDR) |
 | **SSLBL JA3** | abuse.ch | Malicious TLS client fingerprints |
+| **NetAPI** *(opt-in)* | netapi.com | Recent honeypot-attacker IPs — **unverified, off by default**, loaded at MEDIUM so it never overrides a curated hit |
 
 ```bash
-packetiq feeds status      # show loaded feeds + entry counts
+packetiq feeds status      # show loaded feeds + entry counts + abuse.ch key state
 packetiq feeds update      # refresh from source into ~/.packetiq/feeds
+packetiq feeds keys set    # store your free abuse.ch Auth-Key (unlocks ThreatFox + MalwareBazaar refresh)
 ```
+
+Since **21 Oct 2026** abuse.ch requires a **free Auth-Key** ([auth.abuse.ch](https://auth.abuse.ch/)) to refresh ThreatFox and MalwareBazaar; store it with `packetiq feeds keys set` (resolved env → OS keyring → `.env`). The bundled snapshots still load without one. The opt-in NetAPI feed is enabled with `PACKETIQ_ENABLE_NETAPI=1` (or `[enrichment] netapi_enabled = true`).
 
 Bring your own feed with `PACKETIQ_JA3_BLOCKLIST` / `PACKETIQ_YARA_RULES` / `PACKETIQ_FEED_DIR`.
 

@@ -138,11 +138,11 @@ def test_get_engine_is_cached_and_reset(monkeypatch, tmp_path):
 
 def test_migrate_is_idempotent_and_sets_user_version():
     eng = make_engine(":memory:")
-    assert migrate(eng) == 2          # fresh db: user_version 0 -> applies all
-    assert migrate(eng) == 2          # already current: applies nothing
+    assert migrate(eng) == SCHEMA_VERSION   # fresh db: user_version 0 -> applies all
+    assert migrate(eng) == SCHEMA_VERSION   # already current: applies nothing
     with eng.connect() as conn:
-        assert conn.exec_driver_sql("PRAGMA user_version").scalar() == 2
-    assert SCHEMA_VERSION == 2
+        assert conn.exec_driver_sql("PRAGMA user_version").scalar() == SCHEMA_VERSION
+    assert SCHEMA_VERSION == 3
 
 
 def test_v2_adds_the_forensics_column_to_a_legacy_v1_database():
@@ -157,9 +157,28 @@ def test_v2_adds_the_forensics_column_to_a_legacy_v1_database():
             "CREATE TABLE evidence_file (id INTEGER PRIMARY KEY, analysis_id TEXT)")
         conn.exec_driver_sql("PRAGMA user_version = 1")
         assert _has_column(conn, "evidence_file", "forensics") is False
-    assert migrate(eng) == 2
+    assert migrate(eng) == SCHEMA_VERSION
     with eng.connect() as conn:
         assert _has_column(conn, "evidence_file", "forensics") is True
+
+
+def test_v3_adds_the_response_table_to_a_legacy_v2_database():
+    """A database first created under v2 (no response-action table) upgrades cleanly: the
+    v3 migration creates ``evidence_response_action`` instead of failing a fresh create_all."""
+    def _has_table(conn, table: str) -> bool:
+        return bool(conn.exec_driver_sql(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=:n", {"n": table}
+        ).fetchone())
+
+    eng = make_engine(":memory:")
+    migrate(eng)                                 # bring to current, then drop the v3 table
+    with eng.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE evidence_response_action")
+        conn.exec_driver_sql("PRAGMA user_version = 2")
+        assert _has_table(conn, "evidence_response_action") is False
+    assert migrate(eng) == SCHEMA_VERSION
+    with eng.connect() as conn:
+        assert _has_table(conn, "evidence_response_action") is True
 
 
 # ── Repository round-trip ───────────────────────────────────────────────────────
@@ -169,7 +188,8 @@ def _synthetic():
                         dst_ip="192.168.1.50", dst_port=22, protocol="tcp", timestamp=1.0,
                         packet_count=10, confidence=0.9, evidence={"ports": {22, 80}})
     e2 = DetectionEvent(EventType.CREDENTIAL_EXPOSURE, Severity.CRITICAL, "192.168.1.50",
-                        "ftp creds", dst_ip="", protocol="ftp", timestamp=2.0)
+                        "ftp creds", dst_ip="", protocol="ftp", timestamp=2.0,
+                        evidence={"username": "admin"})
     chain = AttackChain(name="Recon->Access", severity=Severity.HIGH, confidence=0.8,
                         first_seen=1.0, last_seen=2.0, primary_phase="Exploitation")
     chain.attacker_ips = {"45.33.32.156"}
@@ -179,6 +199,7 @@ def _synthetic():
     chain.kill_chain_phases = ["Reconnaissance", "Exploitation"]
     result = types.SimpleNamespace(
         total_packets=100, total_bytes=50000, capture_start=1.0, capture_end=2.0,
+        external_ips={"45.33.32.156"},
         file_transfers={"files": [{
             "name": "evil.exe", "url": "http://x/evil.exe", "file_type": "PE/EXE (Windows)",
             "is_executable": True, "size": 4096, "client": "192.168.1.50",
@@ -232,6 +253,12 @@ def test_round_trip_synthetic_covers_every_table(tmp_path):
     # the carved file's json-safe evidence survived on its event
     scan_event = next(e for e in detail["events"] if e["event_type"] == "PORT_SCAN")
     assert sorted(scan_event["evidence"]["ports"]) == [22, 80]
+    # response plan (Phase 7): the advisory actions are persisted as an append-only audit
+    acts = {(a["action_kind"], a["target"], a["level"]) for a in detail["response_actions"]}
+    assert ("block_ip", "45.33.32.156", "L2") in acts        # external scan source
+    assert ("reset_credential", "admin", "L3") in acts       # exposed credential
+    ipact = next(a for a in detail["response_actions"] if a["action_kind"] == "block_ip")
+    assert ipact["commands"]["nftables"] and ipact["reversible"] is True
 
 
 def test_a_partial_download_persists_its_status(tmp_path):

@@ -497,6 +497,8 @@ def analyze(pcap_file: str, top: int, full: bool, alert: bool, alert_threshold: 
     _print_investigation_graph(result.investigation_graph)
     _apply_tls_decryption(result, pcap_path, keylog, keylog_name)
     _print_tls_decryption(result.tls_decryption)
+    _apply_response_plan(result, events, chains)
+    _print_response_plan(result.response_plan)
 
     # ── Summary panel ──────────────────────────────────────────────────
     ui.print_section("CAPTURE SUMMARY")
@@ -1370,6 +1372,27 @@ def _print_investigation_graph(payload) -> None:
         ui.print_status(f"  {line}", "info")
 
 
+def _apply_response_plan(result, events, chains) -> None:
+    """Synthesise the advisory response plan onto ``result.response_plan`` so the panel
+    and the copilot context can read it. Pure and cheap — always run (no network, no
+    enforcement; the plan is recommendations only)."""
+    from packetiq.response import build_plan, to_payload
+
+    result.response_plan = to_payload(build_plan(result, events, chains))
+
+
+def _print_response_plan(payload) -> None:
+    """Render the response-plan panel: the out-of-band actions, grouped and capped."""
+    from packetiq.copilot.response import response_lines
+
+    lines = response_lines(payload)
+    if not lines:
+        return
+    ui.print_section("RESPONSE PLAN", "advisory, out-of-band recommendations")
+    for line in lines:
+        ui.print_status(f"  {line}", "info")
+
+
 def _apply_tls_decryption(result, pcap_path, keylog: str | None,
                           keylog_name: str | None) -> None:
     """Opt-in (--keylog / --keylog-name): decrypt the capture's TLS with a user-
@@ -1688,6 +1711,8 @@ def chat(pcap_file: str, provider: str, model: str, do_crack: bool, wordlist: st
     _print_investigation_graph(result.investigation_graph)
     _apply_tls_decryption(result, pcap_path, keylog, keylog_name)
     _print_tls_decryption(result.tls_decryption)
+    _apply_response_plan(result, events, chains)
+    _print_response_plan(result.response_plan)
 
     ui.print_section("AI COPILOT", "loading analysis context")
 
@@ -2627,14 +2652,22 @@ def feeds_status():
         rows=rows, max_rows=50,
     )
     ui.print_status(f"Cache dir: {cache_dir()}", status="info")
+    from packetiq.enrichment import authkey
+    key_state = "configured" if authkey.configured() else "not set (ThreatFox/MalwareBazaar refresh needs it)"
+    ui.print_status(f"abuse.ch Auth-Key: {key_state}", status="info")
     ui.print_status("Run 'packetiq feeds update' to refresh from source.", status="info")
 
 
 @feeds_group.command("update")
 def feeds_update():
     """
-    Download fresh threat-intel feeds (Feodo, ThreatFox, Tor, Spamhaus DROP,
-    MalwareBazaar) into your local cache, overriding the bundled snapshots.
+    Download fresh threat-intel feeds into your local cache, overriding the
+    bundled snapshots.
+
+    Feodo, Tor and Spamhaus DROP refresh freely. ThreatFox and MalwareBazaar
+    need a free abuse.ch Auth-Key (required since 21 Oct 2026) — set it with
+    'packetiq feeds keys set'. The opt-in NetAPI feed is fetched only when
+    enabled (PACKETIQ_ENABLE_NETAPI=1).
     """
     from packetiq.enrichment.feeds import cache_dir, load_store
     from packetiq.enrichment.update import update_feeds
@@ -2644,16 +2677,68 @@ def feeds_update():
 
     results = update_feeds(progress=lambda name: ui.print_status(f"Fetching {name}...", status="loading"))
 
-    ok = 0
+    ok = skipped = 0
     for filename, outcome in results.items():
         if isinstance(outcome, int):
             ui.print_status(f"{filename}: {outcome:,} entries", status="ok")
             ok += 1
+        elif isinstance(outcome, str) and outcome.startswith("skipped"):
+            ui.print_status(f"{filename}: {outcome}", status="warn")
+            skipped += 1
         else:
             ui.print_status(f"{filename}: {outcome}", status="error")
 
     load_store.cache_clear()   # force reload on next analysis
-    ui.print_status(f"Updated {ok}/{len(results)} feeds → {cache_dir()}", status="ok" if ok else "warn")
+    tail = f" ({skipped} skipped)" if skipped else ""
+    ui.print_status(f"Refreshed {ok}/{len(results)} feeds{tail} → {cache_dir()}",
+                    status="ok" if ok else "warn")
+
+
+@feeds_group.group("keys")
+def feeds_keys():
+    """Manage the free abuse.ch Auth-Key used to refresh ThreatFox & MalwareBazaar."""
+
+
+@feeds_keys.command("status")
+def feeds_keys_status():
+    """Show whether the abuse.ch Auth-Key is configured (never the key itself)."""
+    from packetiq.enrichment import authkey
+
+    if authkey.configured():
+        ui.print_status("abuse.ch Auth-Key: configured", "ok")
+    else:
+        ui.print_status("abuse.ch Auth-Key: not set", "warn")
+        ui.print_status("Get a free key at https://auth.abuse.ch/ then run "
+                        "'packetiq feeds keys set'.", "info")
+
+
+@feeds_keys.command("set")
+def feeds_keys_set():
+    """Store the abuse.ch Auth-Key securely (prompts without echoing it)."""
+    import keyring.errors
+
+    from packetiq.enrichment import authkey
+
+    key = click.prompt("abuse.ch Auth-Key", hide_input=True)
+    try:
+        authkey.set_auth_key(key)
+    except keyring.errors.KeyringError as exc:
+        ui.print_status(f"Could not store the key in the OS keyring "
+                        f"({exc.__class__.__name__}); export PACKETIQ_ABUSECH_AUTH_KEY "
+                        f"instead.", "error")
+        return
+    ui.print_status("Stored the abuse.ch Auth-Key in the OS keyring.", "ok")
+
+
+@feeds_keys.command("remove")
+def feeds_keys_remove():
+    """Remove the stored abuse.ch Auth-Key from the OS keyring."""
+    from packetiq.enrichment import authkey
+
+    if authkey.delete_auth_key():
+        ui.print_status("Removed the abuse.ch Auth-Key from the OS keyring.", "ok")
+    else:
+        ui.print_status("No abuse.ch Auth-Key was stored in the OS keyring.", "info")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

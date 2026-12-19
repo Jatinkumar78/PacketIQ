@@ -320,6 +320,64 @@ def test_feeds_update_reports_per_feed_results(run, monkeypatch):
     assert "tor_exits.txt" in out
 
 
+def test_feeds_update_distinguishes_skipped_from_errored(run, monkeypatch):
+    monkeypatch.setattr(
+        "packetiq.enrichment.update.update_feeds",
+        lambda progress=None: {
+            "tor_exits.txt": 42,
+            "threatfox.tsv": "skipped: needs a free abuse.ch Auth-Key — get one at https://auth.abuse.ch/",
+            "feodo_c2.csv": "error: offline",
+        },
+    )
+    out = _ok(run("feeds", "update"))
+    assert "threatfox.tsv" in out and "skipped" in out.lower()
+    assert "1 skipped" in out                    # the summary counts it apart from errors
+
+
+def test_feeds_status_shows_the_abusech_key_state(run, monkeypatch):
+    monkeypatch.setattr("packetiq.enrichment.authkey.configured", lambda: False)
+    out = _ok(run("feeds", "status"))
+    assert "abuse.ch Auth-Key" in out and "not set" in out
+
+
+# ── feeds keys (abuse.ch Auth-Key) ────────────────────────────────────────────────
+def test_feeds_keys_status_reports_configured_and_not_set(run, monkeypatch):
+    monkeypatch.setattr("packetiq.enrichment.authkey.configured", lambda: True)
+    assert "configured" in _ok(run("feeds", "keys", "status")).lower()
+
+    monkeypatch.setattr("packetiq.enrichment.authkey.configured", lambda: False)
+    out = _ok(run("feeds", "keys", "status"))
+    assert "not set" in out and "auth.abuse.ch" in out
+
+
+def test_feeds_keys_set_stores_the_key_without_echoing_it(run, monkeypatch):
+    stored = {}
+    monkeypatch.setattr("packetiq.enrichment.authkey.set_auth_key",
+                        lambda key: stored.update(key=key))
+    out = _ok(run("feeds", "keys", "set", input="MY-SECRET-KEY\n"))
+    assert stored == {"key": "MY-SECRET-KEY"}
+    assert "MY-SECRET-KEY" not in out            # the key value is never echoed back
+    assert "keyring" in out.lower()
+
+
+def test_feeds_keys_set_reports_a_keyring_failure(run, monkeypatch):
+    import keyring.errors
+
+    def boom(key):
+        raise keyring.errors.KeyringError("no backend")
+    monkeypatch.setattr("packetiq.enrichment.authkey.set_auth_key", boom)
+    out = _ok(run("feeds", "keys", "set", input="KEY\n"))
+    assert "PACKETIQ_ABUSECH_AUTH_KEY" in out     # falls back to the env-var hint
+
+
+def test_feeds_keys_remove_handles_present_and_absent(run, monkeypatch):
+    monkeypatch.setattr("packetiq.enrichment.authkey.delete_auth_key", lambda: True)
+    assert "Removed" in _ok(run("feeds", "keys", "remove"))
+
+    monkeypatch.setattr("packetiq.enrichment.authkey.delete_auth_key", lambda: False)
+    assert "No abuse.ch Auth-Key" in _ok(run("feeds", "keys", "remove"))
+
+
 # --------------------------------------------------------------------------- #
 #  Notification / integration commands                                          #
 # --------------------------------------------------------------------------- #

@@ -23,6 +23,7 @@ from packetiq.persistence.models import (
     Event,
     EvidenceFile,
     Relationship,
+    ResponseRecord,
 )
 from packetiq.reconstruction import ReconstructionStatus
 
@@ -104,6 +105,11 @@ def persist_analysis(
                     attributes=row["attributes"],
                 )
             )
+
+        # Response plan (Phase 7): an append-only audit of the advisory actions. Written
+        # once here with the analysis and never mutated — PacketIQ never enforces.
+        for row in serializers.response_rows(result, events, chains):
+            session.add(ResponseRecord(analysis_id=analysis.id, **row))
 
         return analysis.id
 
@@ -211,6 +217,20 @@ def _relationship_out(r: Relationship) -> dict:
     }
 
 
+def _response_out(r: ResponseRecord) -> dict:
+    return {
+        "id": r.id,
+        "action_kind": r.action_kind,
+        "level": r.level,
+        "target": r.target,
+        "severity": r.severity,
+        "rationale": r.rationale,
+        "reversible": r.reversible,
+        "evidence": r.evidence,
+        "commands": r.commands,
+    }
+
+
 def list_analyses(limit: int = 50, *, engine: Engine | None = None) -> list[dict]:
     """Recent analyses, newest first, as summary dicts."""
     eng = engine or get_engine()
@@ -234,6 +254,7 @@ def get_analysis(analysis_id: str, *, engine: Engine | None = None) -> dict | No
         data["files"] = [_file_out(f) for f in a.files]
         data["entities"] = [_entity_out(en) for en in a.entities]
         data["relationships"] = [_relationship_out(r) for r in a.edges]
+        data["response_actions"] = [_response_out(r) for r in a.responses]
         data["reconstruction"] = _reconstruction_summary(data["files"])
         return data
 

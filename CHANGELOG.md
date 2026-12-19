@@ -5,6 +5,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed — threat-intel feed refresh (abuse.ch API migration)
+
+- **ThreatFox and MalwareBazaar refresh restored.** On **21 October 2026** abuse.ch
+  retired its unauthenticated CSV/TXT exports — the old URLs now answer `410 Gone`,
+  so `packetiq feeds update` had been silently failing those two feeds. The refresher
+  now uses abuse.ch's **authenticated JSON APIs** (`threatfox-api.abuse.ch`,
+  `mb-api.abuse.ch`) with a free **Auth-Key**.
+- **Auth-Key handling** (`enrichment/authkey.py` + `packetiq feeds keys set/status/remove`):
+  the key is resolved env → OS keyring → `.env` and is never logged or echoed. Get a free
+  key at https://auth.abuse.ch/. Without a key the two feeds are **skipped, not errored**,
+  so the bundled snapshot is kept — a refresh can never blank working intel. `feeds status`
+  now shows the key state; `feeds update` reports *skipped* feeds apart from errors.
+- Feodo, Tor and Spamhaus DROP are unchanged and still refresh without a key. (Feodo's
+  upstream list is genuinely low-volume at source; its on-disk age is shown in the feeds panel.)
+
+### Added — opt-in NetAPI attacker-IP feed
+
+- **NetAPI** (`netapi.com`) recent honeypot-attacker IPs, **off by default**. Because it is a
+  high-volume, independently-unverified third-party list, it ships disabled and — when enabled
+  with `PACKETIQ_ENABLE_NETAPI=1` (or `[enrichment] netapi_enabled = true`) — loads **last** at
+  **MEDIUM** severity, so it can never downgrade or override a curated abuse.ch / Spamhaus hit.
+  This keeps PacketIQ's honest precision intact while offering extra coverage to those who want it.
+
 Work towards PacketIQ 3.0, built additively: these phases change nothing about
 how analysis runs — `analyze`, `report` and the web app behave exactly as in
 2.0.0 — they add a persistent evidence store, a reconstruction-status layer,
@@ -147,6 +170,31 @@ existing in-memory results.
   in-memory (no sockets): package, CLI and web round-trip all decrypt `GET /secret` → `200`.
   The one real-tshark test is skipped where tshark is absent (CI), and coverage never
   depends on it.
+
+### Added — advisory response plan (3.0 Phase 7)
+
+- **Response plan** (`packetiq/response/`): turns a finished analysis into a prioritised,
+  evidence-tied set of **out-of-band** response recommendations — block an external
+  attacker's IP, sinkhole a malicious domain, blocklist a malicious file hash, isolate a
+  compromised internal host, reset an exposed account. Derived entirely from what the
+  detectors and the optional threat-intel pass already found; it invents nothing.
+- **PacketIQ never enforces.** Capture is passive and cannot block inline, so every action
+  is a recommendation for a *separate* enforcement point (firewall / EDR / SOAR). Nothing is
+  executed, and every surface — CLI panel, both copilot contexts, web panel — carries that
+  disclaimer. This is the Phase 0 architectural limit, kept front-and-centre.
+- **Three response levels:** **L1** a threat-intel-confirmed indicator (safe to automate
+  downstream), **L2** inferred from behaviour (review first), **L3** no machine action — a
+  human must isolate or reset. Each IP block ships ready-to-apply `nftables` / `iptables` /
+  Windows `netsh` rule text and its exact inverse, so the action is reversible.
+- **Append-only audit:** a new `evidence_response_action` table (evidence-store **v3
+  migration**) records the advised actions alongside the analysis — written once, never
+  mutated.
+- **Surfaced** via the shared `copilot/response` formatter: a CLI `RESPONSE PLAN` panel
+  (always on in `analyze` / `chat`), **both** copilot contexts, and a read-only web
+  **Response Plan** panel. **No new runtime dependency** — pure standard library.
+- **Honest scope:** this ships the advisory plan + audit. Actually executing actions
+  (firewall/EDR/SOAR adapters, live rollback, emergency-stop) is deliberately **deferred** —
+  PacketIQ does not act on your network.
 
 ### Notes / known limitations
 

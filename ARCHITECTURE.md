@@ -92,6 +92,19 @@ indicators (RWX or high-entropy sections). It is persisted to `evidence_file.for
 context. Flags are observations, not verdicts — the malware-feed reputation check stays
 the verdict source.
 
+**Feed enrichment layer — `packetiq/enrichment/`.** Observed IPs/domains/hashes are matched
+against real OSINT feeds held in an in-memory `IOCStore`, loaded from dated snapshots bundled
+in `enrichment/data/` and overridden by anything `packetiq feeds update` has refreshed into the
+cache dir. The refresher (`update.py`) normalises each source to the snapshot format the loader
+reads; a failed or skipped feed leaves the previous copy intact, so a refresh can never blank
+working intel. Since **21 Oct 2026** abuse.ch requires a free **Auth-Key** for ThreatFox and
+MalwareBazaar (their old exports now `410 Gone`), so those two refresh through the authenticated
+JSON APIs with a key resolved `env → OS keyring → .env` (`enrichment/authkey.py`, managed by
+`packetiq feeds keys`); without a key they are skipped and the bundled snapshot is kept. An
+**opt-in** NetAPI attacker-IP feed (off by default; `PACKETIQ_ENABLE_NETAPI=1`) loads last at
+MEDIUM severity so it can never override a curated hit — it is clearly labelled unverified. This
+layer deliberately depends on nothing above it.
+
 **Threat intelligence aggregator (3.0, Phase 4) — `packetiq/threatintel/`.** A provider
 abstraction **over** the offline `enrichment/` feed layer. The aggregator pulls the
 capture's own indicators (carved-file SHA-256 first, then external IPs, then resolved
@@ -141,6 +154,21 @@ length of one `tshark` call, then deletes it — **keys never leave the host**. 
 through the shared `copilot/tls_decrypt` formatter onto the CLI `TLS DECRYPTION` panel, both
 copilot contexts and a web endpoint + panel. Reuses the Phase 4 `keyring` dependency; links
 no GPL code (tshark is an external binary, invoked only when present).
+
+**Advisory response plan (3.0, Phase 7) — `packetiq/response/`.** `build_plan(result, events,
+chains)` turns a finished analysis into a prioritised, evidence-tied list of **out-of-band**
+response actions — block an external attacker's IP, sinkhole a malicious domain, blocklist a
+malicious file hash, isolate a compromised internal host, reset an exposed account. It is pure
+synthesis over values the detectors and the optional threat-intel pass already produced and
+**enforces nothing**: capture is passive and cannot block inline, so each action is a
+recommendation for a *separate* enforcement point, carried with that disclaimer on every
+surface. Actions carry a **level** (L1 confirmed / L2 review / L3 human-approval) and, for an
+IP block, ready-to-apply `nftables` / `iptables` / `netsh` rule text plus its inverse
+(`response/rules.py`). The plan is an **append-only audit** in the evidence store
+(`evidence_response_action`, the v3 migration) and is surfaced through the shared
+`copilot/response` formatter onto the CLI `RESPONSE PLAN` panel, both copilot contexts and a
+read-only web panel. Pure standard library; no new dependency. Executing the actions (firewall
+/ EDR / SOAR adapters) is deliberately deferred — PacketIQ advises, it does not act.
 
 ## Interfaces
 

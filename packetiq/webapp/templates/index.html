@@ -1063,6 +1063,11 @@ tbody tr:hover td{background:var(--surface2)}
         <span>TLS Decryption</span>
         <span class="nav-badge" id="nb-tls-decrypt" style="display:none">0</span>
       </div>
+      <div class="nav-item" data-panel="response" title="Advisory, out-of-band response recommendations (PacketIQ never enforces — these are for your firewall/EDR/SOAR)">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 5 3.4 8.3 8 10 4.6-1.7 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>Response Plan</span>
+        <span class="nav-badge" id="nb-response" style="display:none">0</span>
+      </div>
       <div class="nav-divider"></div>
       <div class="nav-section">Intelligence</div>
       <div class="nav-item" data-panel="attribution" title="Behavioural TTP overlap — not confirmed attribution">
@@ -1469,6 +1474,21 @@ tbody tr:hover td{background:var(--surface2)}
           No decryption has run yet. Choose an SSLKEYLOGFILE and click <strong>Decrypt TLS</strong>. Needs Wireshark&rsquo;s <code>tshark</code> on the server; from the CLI use <code>packetiq analyze &lt;pcap&gt; --keylog &lt;file&gt;</code>.
         </div>
         <div id="td-body" style="display:none"></div>
+      </div>
+
+      <!-- RESPONSE PLAN -->
+      <div class="panel" id="panel-response">
+        <div class="sec-header" style="margin-bottom:12px">
+          <div>
+            <div class="sec-title">Response Plan</div>
+            <div class="sec-sub">Advisory, <strong>out-of-band</strong> recommendations synthesised from the detections and threat-intel. PacketIQ captures passively and <strong>cannot block anything inline</strong> &mdash; these are actions for a separate enforcement point (firewall / EDR / SOAR) to review and apply. <strong>Nothing here has been executed.</strong> Levels: <b>L1</b> confirmed (safe to automate downstream), <b>L2</b> review before applying, <b>L3</b> human approval.</div>
+          </div>
+          <span class="result-count" id="rp-count">0 actions</span>
+        </div>
+        <div id="rp-empty" class="card" style="padding:28px;text-align:center;color:var(--text-sub)">
+          No response actions recommended for this capture.
+        </div>
+        <div id="rp-body" style="display:none"></div>
       </div>
 
       <!-- ATTRIBUTION -->
@@ -2224,6 +2244,10 @@ function resetPerCaptureFilters(){
   const tds = document.getElementById('td-status'); if(tds) tds.textContent='';
   const tdrb = document.getElementById('td-run-btn'); if(tdrb) tdrb.disabled=false;
   const tdk = document.getElementById('td-keylog'); if(tdk) tdk.value='';
+  const nbrp = document.getElementById('nb-response'); if(nbrp) nbrp.style.display='none';
+  const rpe = document.getElementById('rp-empty'); if(rpe) rpe.style.display='';
+  const rpc = document.getElementById('rp-count'); if(rpc) rpc.textContent='0 actions';
+  const rpb = document.getElementById('rp-body'); if(rpb){ rpb.style.display='none'; rpb.innerHTML=''; }
   const htb = document.getElementById('hostid-tbody'); if(htb) htb.innerHTML = '';
   const hrt = document.getElementById('hostid-rat'); if(hrt) hrt.innerHTML = '';
   const hbk = document.getElementById('hostid-block'); if(hbk) hbk.style.display = 'none';
@@ -2255,7 +2279,7 @@ function showResults(){
   focusDashboard();
   const d = resultData;
   renderDashboard(d); renderPredictions(d); renderEvents(d); renderChains(d);
-  renderNetwork(d); renderAssets(d); renderHostIdentity(d); renderFileTransfers(d); renderResolutions(d); renderCredentialExposure(d); renderThreatIntel(d); renderInvestigation(d); renderTlsDecrypt(d); renderAttribution(d);
+  renderNetwork(d); renderAssets(d); renderHostIdentity(d); renderFileTransfers(d); renderResolutions(d); renderCredentialExposure(d); renderThreatIntel(d); renderInvestigation(d); renderTlsDecrypt(d); renderResponsePlan(d); renderAttribution(d);
   renderSigma(d); renderTimeline(d); renderExports(d); updateHeader(d);
   renderIntelMatches();
   // Nav badges
@@ -3278,6 +3302,45 @@ function renderTlsDecrypt(d){
   if(body){ body.style.display='';
     body.innerHTML = summary + '<div class="card" style="padding:0;overflow:hidden"><div class="tbl-wrap">'
       + '<table class="tbl"><thead><tr><th>Stream</th><th>SNI</th><th>TLS</th><th>Decrypted exchanges</th></tr></thead>'
+      + '<tbody>'+rows+'</tbody></table></div></div>'; }
+}
+
+function renderResponsePlan(d){
+  const rp = (d && d.response_plan) || null;
+  const badge = document.getElementById('nb-response');
+  const count = document.getElementById('rp-count');
+  const empty = document.getElementById('rp-empty');
+  const body = document.getElementById('rp-body');
+  const actions = (rp && rp.actions) || [];
+  if(!actions.length){
+    if(badge) badge.style.display='none';
+    if(count) count.textContent='0 actions';
+    if(empty) empty.style.display='';
+    if(body){ body.style.display='none'; body.innerHTML=''; }
+    return;
+  }
+  if(empty) empty.style.display='none';
+  if(badge){ badge.textContent=actions.length; badge.style.display=''; }
+  if(count) count.textContent = actions.length + (actions.length===1 ? ' action' : ' actions');
+  const LVL = {L1:'#e5484d', L2:'#f5a623', L3:'#8b8fa3'};
+  const rows = actions.map(a=>{
+    const lvl = a.level||'';
+    const cmds = Object.values(a.commands||{}).map(list=>(list||[]).map(c=>esc(c)).join('<br>'))
+      .filter(Boolean).join('<br>');
+    const cmdBlock = cmds ? '<div class="mono" style="font-size:11px;color:var(--text-sub);margin-top:4px">'+cmds+'</div>' : '';
+    return '<tr>'
+      + '<td><span style="font-weight:600;color:'+(LVL[lvl]||'var(--text-sub)')+'" title="'+esc(a.level_label||'')+'">'+esc(lvl)+'</span></td>'
+      + '<td class="mono" style="font-size:12px">'+esc(a.kind||'')+'</td>'
+      + '<td class="mono" style="font-size:12px;word-break:break-all">'+esc(a.target||'')+'</td>'
+      + '<td>'+esc(a.severity||'')+'</td>'
+      + '<td style="font-size:12px">'+esc(a.rationale||'')+cmdBlock+'</td></tr>';
+  }).join('');
+  const notice = rp.notice
+    ? '<div class="card" style="padding:12px;margin-bottom:12px;font-size:12px;color:var(--text-sub)">'+esc(rp.notice)+'</div>'
+    : '';
+  if(body){ body.style.display='';
+    body.innerHTML = notice + '<div class="card" style="padding:0;overflow:hidden"><div class="tbl-wrap">'
+      + '<table class="tbl"><thead><tr><th>Level</th><th>Action</th><th>Target</th><th>Severity</th><th>Rationale &amp; commands</th></tr></thead>'
       + '<tbody>'+rows+'</tbody></table></div></div>'; }
 }
 

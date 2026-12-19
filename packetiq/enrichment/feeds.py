@@ -14,6 +14,7 @@ import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from packetiq.detection.models import Severity
 
@@ -52,6 +53,22 @@ def cache_dir() -> Path:
     """User-writable feed cache (where `feeds update` writes fresh snapshots)."""
     env = os.environ.get("PACKETIQ_FEED_DIR")
     return Path(env) if env else (Path.home() / ".packetiq" / "feeds")
+
+
+def netapi_enabled() -> bool:
+    """Whether the opt-in NetAPI attacker-IP feed is active (OFF by default).
+
+    NetAPI (netapi.com) is a high-volume, third-party honeypot-attacker list that
+    is *not independently verified* the way abuse.ch / Spamhaus / Tor are, so it
+    ships disabled to protect precision. Enable it deliberately with the env var
+    ``PACKETIQ_ENABLE_NETAPI=1`` or ``[enrichment] netapi_enabled = true`` in
+    packetiq.toml.
+    """
+    env = str(os.environ.get("PACKETIQ_ENABLE_NETAPI", "")).strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    from packetiq import config
+    return bool(config.get("enrichment", "netapi_enabled", False))
 
 
 def _read_lines(filename: str):
@@ -206,6 +223,19 @@ def load_store() -> IOCStore:
     if n:
         store.counts["MalwareBazaar (file hashes)"] = n
 
+    # NetAPI recent honeypot attackers (OPT-IN, unverified, high-volume): one IP/line.
+    # Loaded LAST and only via setdefault + MEDIUM severity, so it can never
+    # downgrade or override a curated CRITICAL/HIGH hit from the feeds above.
+    if netapi_enabled():
+        n = 0
+        for ip in _read_lines("netapi_attackers.txt"):
+            store.bad_ips.setdefault(
+                ip, IOCHit(ip, "ip", "NetAPI",
+                           "Recent honeypot attacker (NetAPI, unverified)", Severity.MEDIUM))
+            n += 1
+        if n:
+            store.counts["NetAPI (recent attackers)"] = n
+
     return store
 
 
@@ -216,7 +246,7 @@ def feed_summary() -> dict:
 
 # Per-feed provenance metadata (real sources). Keyed by file; count_key maps to
 # the live indicator counts in load_store().counts.
-_FEED_META = [
+_FEED_META: list[dict[str, Any]] = [
     {"file": "feodo_c2.csv", "count_key": "Feodo Tracker (C2 IPs)",
      "name": "Feodo Tracker", "provider": "abuse.ch", "category": "Botnet C2",
      "kind": "IPv4", "severity": "CRITICAL", "url": "https://feodotracker.abuse.ch/",
@@ -237,6 +267,11 @@ _FEED_META = [
      "name": "MalwareBazaar", "provider": "abuse.ch", "category": "Malware samples",
      "kind": "SHA-256", "severity": "CRITICAL", "url": "https://bazaar.abuse.ch/",
      "desc": "Hashes of known malware samples — matched against carved files."},
+    {"file": "netapi_attackers.txt", "count_key": "NetAPI (recent attackers)",
+     "name": "NetAPI (opt-in)", "provider": "NetAPI (netapi.com)", "category": "Honeypot attackers",
+     "kind": "IPv4", "severity": "MEDIUM", "url": "https://netapi.com/", "optin": True,
+     "desc": "OPT-IN, UNVERIFIED third-party list — IPs that hit NetAPI honeypots in the "
+             "last 48h. High-volume; off by default to protect precision."},
 ]
 
 
@@ -262,6 +297,8 @@ def feed_details() -> list:
     now = _t.time()
     out = []
     for m in _FEED_META:
+        if m.get("optin") and not netapi_enabled():
+            continue
         path, origin = _resolve(m["file"])
         if not path:
             continue

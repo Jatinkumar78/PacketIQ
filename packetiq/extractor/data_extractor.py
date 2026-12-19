@@ -204,6 +204,11 @@ class ExtractionResult:
     # application data recovered with a user-supplied SSLKEYLOGFILE. Empty unless opted in.
     tls_decryption: dict = field(default_factory=dict)
 
+    # Response plan (3.0 Phase 7): advisory, out-of-band response actions synthesised from
+    # the detections/threat-intel. Populated by the analyze/web paths from build_plan.
+    # Recommendations only — PacketIQ captures passively and never enforces.
+    response_plan: dict = field(default_factory=dict)
+
     arp_request_targets: dict = field(default_factory=dict)
     # sender IP → number of ARP requests it sent
     arp_request_counts: dict = field(default_factory=dict)

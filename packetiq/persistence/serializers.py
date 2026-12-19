@@ -195,6 +195,32 @@ def _edge_row(edge) -> dict:
     }
 
 
+def response_rows(result, events, chains=None) -> list[dict]:
+    """One row per advisory response action (Phase 7), from ``build_plan``.
+
+    An append-only audit of what was *recommended* — PacketIQ captures passively and never
+    enforces. Derived from the very same plan the CLI panel, both copilot contexts and the
+    web panel show, so it fabricates nothing.
+    """
+    from packetiq.response import build_plan
+    from packetiq.response import to_payload as _response_payload
+
+    payload = _response_payload(build_plan(result, events, chains))
+    return [
+        {
+            "action_kind": a["kind"],
+            "level": a["level"],
+            "target": a["target"],
+            "severity": a["severity"],
+            "rationale": a["rationale"],
+            "reversible": bool(a["reversible"]),
+            "evidence": _json_safe(a["evidence"]),
+            "commands": _json_safe(a["commands"]),
+        }
+        for a in payload["actions"]
+    ]
+
+
 def graph_rows(result, events, chains=None) -> tuple[list[dict], list[dict]]:
     """Entities and relationships for the evidence store, from the investigation graph
     (Phase 5).

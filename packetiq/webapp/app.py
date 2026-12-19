@@ -804,6 +804,11 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
     # graph view and the copilot. Pure synthesis over values already extracted.
     from packetiq.investigation import build_graph, to_payload
     investigation_graph = to_payload(build_graph(result, events, chains))
+    # Response plan (3.0 Phase 7): advisory, out-of-band recommendations for the panel and
+    # the copilot. Pure synthesis over the detections/threat-intel; nothing is enforced.
+    from packetiq.response import build_plan as _build_response_plan
+    from packetiq.response import to_payload as _response_to_payload
+    response_plan = _response_to_payload(_build_response_plan(result, events, chains))
     dur = max(0.0, result.capture_end - result.capture_start)
     dns_counts: dict = {}
     for q in result.dns_queries:
@@ -851,6 +856,7 @@ def _build_result_data(job_id, file_meta, result, events, risk, chains, fps, pro
         "software_banners": getattr(result, "software_banners", []),
         "events":       [_ser_event(e) for e in events],
         "investigation_graph": investigation_graph,
+        "response_plan": response_plan,
         "chains":       [_ser_chain(c) for c in chains],
         "timeline":     [_ser_tl(e) for e in tl.events[:400]],
         "activity_bar": {
@@ -1434,6 +1440,13 @@ def _build_chat_context(result: dict) -> str:
     tls_decryption = tls_decrypt_section(result.get("tls_decryption"))
     if tls_decryption:
         lines.append("\n" + tls_decryption)
+
+    # Response plan (Phase 7): advisory, out-of-band recommendations. Shared verbatim with
+    # the CLI copilot (`context_builder._response_plan`).
+    from packetiq.copilot.response import response_section
+    response_plan = response_section(result.get("response_plan"))
+    if response_plan:
+        lines.append("\n" + response_plan)
 
     # Capture stats
     lines += [

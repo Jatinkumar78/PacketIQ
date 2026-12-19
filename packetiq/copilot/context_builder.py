@@ -16,6 +16,7 @@ from packetiq.copilot.file_transfers import file_transfers_section
 from packetiq.copilot.host_identity import host_identity_section, open_ports_from_exposure
 from packetiq.copilot.investigation import investigation_section
 from packetiq.copilot.resolutions import resolutions_section
+from packetiq.copilot.response import response_section
 from packetiq.copilot.threat_intel import threat_intel_section
 from packetiq.copilot.tls_decrypt import tls_decrypt_section
 from packetiq.correlation.models import AttackChain
@@ -78,6 +79,7 @@ def build_context(
     sections.append(_threat_intel(result))
     sections.append(_investigation(result))
     sections.append(_tls_decryption(result))
+    sections.append(_response_plan(result))
 
     return "\n\n".join(s for s in sections if s.strip())
 
@@ -477,6 +479,16 @@ def _tls_decryption(result: ExtractionResult) -> str:
     `packetiq.copilot.tls_decrypt`.
     """
     return tls_decrypt_section(getattr(result, "tls_decryption", None))
+
+
+def _response_plan(result: ExtractionResult) -> str:
+    """Advisory response plan (Phase 7): out-of-band recommendations synthesised from
+    the detections/threat-intel. Empty until the analyze/web path builds it.
+
+    Shared verbatim with the web copilot (`webapp.app._build_chat_context`). See
+    `packetiq.copilot.response`.
+    """
+    return response_section(getattr(result, "response_plan", None))
 
 
 def _domain_resolutions(result: ExtractionResult, events: list[DetectionEvent]) -> str:

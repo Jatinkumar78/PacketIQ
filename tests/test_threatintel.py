@@ -209,6 +209,27 @@ def test_cache_entries_expire():
     cache.close()
 
 
+def test_cache_disabled_when_the_path_is_unwritable(tmp_path):
+    """A read-only HOME / container rootfs must degrade to no-cache, never crash the
+    lookup — the cache only saves re-spending a quota, it is not the source of truth."""
+    blocker = tmp_path / "afile"
+    blocker.write_text("x")                               # a file where a dir is needed
+    cache = IntelCache(str(blocker / "sub" / "c.db"))     # mkdir(parents=True) -> OSError
+    assert cache._conn is None                            # cache disabled, not raised
+    assert cache.get("p", "ip", "a") is None              # disabled read
+    cache.put("p", "ip", "a", {"n": 1})                   # disabled write, no-op
+    assert cache.get("p", "ip", "a") is None
+    cache.close()                                         # safe on a disabled cache
+
+
+def test_cache_write_failure_is_swallowed():
+    """If the DB turns read-only mid-session, put degrades instead of aborting analysis."""
+    cache = IntelCache(":memory:")
+    cache._conn.execute("PRAGMA query_only = ON")         # make any write fail
+    cache.put("p", "ip", "a", {"n": 1})                   # must not raise
+    cache.close()
+
+
 # ── ratelimit ───────────────────────────────────────────────────────────────
 def test_ratelimiter_unlimited_never_sleeps():
     slept = []

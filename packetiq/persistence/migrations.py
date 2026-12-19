@@ -52,8 +52,23 @@ def _m0002_file_forensics(conn: Connection) -> None:
         conn.exec_driver_sql("ALTER TABLE evidence_file ADD COLUMN forensics JSON")
 
 
+def _m0003_response_actions(conn: Connection) -> None:
+    """v3 — add ``evidence_response_action`` (the Phase 7 advisory response audit).
+
+    As with every table-adding step, a database created fresh under the current model
+    already has the table (``create_all`` in v1 now builds ``ResponseRecord`` too), so
+    ``checkfirst`` makes this a no-op there and it only creates the table for a database
+    that was first made under v1 or v2.
+    """
+    Base.metadata.tables["evidence_response_action"].create(bind=conn, checkfirst=True)
+
+
 # Ordered: index ``i`` upgrades version ``i`` to version ``i + 1``.
-MIGRATIONS: list[Callable[[Connection], None]] = [_m0001_initial, _m0002_file_forensics]
+MIGRATIONS: list[Callable[[Connection], None]] = [
+    _m0001_initial,
+    _m0002_file_forensics,
+    _m0003_response_actions,
+]
 
 #: The schema version a fully-migrated database reports.
 SCHEMA_VERSION = len(MIGRATIONS)

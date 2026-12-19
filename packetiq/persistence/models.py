@@ -88,6 +88,9 @@ class Analysis(Base):
     edges: Mapped[list[Relationship]] = relationship(
         back_populates="analysis", cascade="all, delete-orphan"
     )
+    responses: Mapped[list[ResponseRecord]] = relationship(
+        back_populates="analysis", cascade="all, delete-orphan"
+    )
 
 
 class Event(Base):
@@ -215,3 +218,29 @@ class Relationship(Base):
     attributes: Mapped[dict] = mapped_column(JSON, default=dict)
 
     analysis: Mapped[Analysis] = relationship(back_populates="edges")
+
+
+class ResponseRecord(Base):
+    """An append-only record of one advisory response action (3.0 — Phase 7).
+
+    The response plan is recommendations only — PacketIQ captures passively and never
+    enforces — so this table is an audit of *what was advised* for an analysis. It is
+    written once, alongside the analysis's events, and never mutated afterwards.
+    """
+
+    __tablename__ = "evidence_response_action"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    analysis_id: Mapped[str] = mapped_column(
+        ForeignKey("evidence_analysis.id", ondelete="CASCADE"), index=True
+    )
+    action_kind: Mapped[str] = mapped_column(String, index=True, default="")  # block_ip|isolate_host|…
+    level: Mapped[str] = mapped_column(String, default="")                    # L1|L2|L3
+    target: Mapped[str] = mapped_column(String, default="")
+    severity: Mapped[str] = mapped_column(String, default="")
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    reversible: Mapped[bool] = mapped_column(Boolean, default=True)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    commands: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    analysis: Mapped[Analysis] = relationship(back_populates="responses")

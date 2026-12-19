@@ -310,14 +310,57 @@ not coded-but-unproven.
   HTTP(S). Other decrypted application protocols are decrypted by tshark but not yet parsed
   into exchanges.
 
-## Phase 7 — Autonomous Response — ⬜ PLANNED (design-heavy)
+## Phase 7 — Autonomous Response — ✅ DONE (advisory slice)
 
-## Phase 7 — Autonomous Response — ⬜ PLANNED (design-heavy)
-Typed action registry, three response levels (L3 = human approval), local
-nftables / Windows Firewall / macOS + external EDR/SIEM/SOAR adapters, emergency
-stop, rollback, append-only audit.
+A `packetiq/response/` package that turns a finished analysis into a prioritised,
+evidence-tied **response plan** — typed actions, each at a response level, with
+ready-to-apply firewall rule text — plus an **append-only audit** of what was advised.
 
-> ⚠️ **Hard capability limit (true in every phase):** PacketIQ captures
-> **passively** and cannot block traffic inline. Any response is out-of-band — it
-> instructs a *separate* enforcement point. The product must never imply inline
-> blocking.
+> ⚠️ **Hard capability limit, honoured by design:** PacketIQ captures **passively** and
+> **cannot block traffic inline.** Every action is out-of-band — a recommendation for a
+> *separate* enforcement point (firewall / EDR / SOAR). PacketIQ **never enforces**: it
+> executes nothing, and every surface says so. This is the Phase 0 architectural constraint,
+> kept front-and-centre rather than papered over.
+
+### Implemented ✅
+- **Plan generator** (`response/planner.py`) — `build_plan(result, events, chains)` derives
+  typed `ResponseAction`s from values the detectors and the optional threat-intel pass already
+  produced; it **invents nothing**. Action kinds: `block_ip`, `block_domain`, `block_file_hash`,
+  `isolate_host`, `reset_credential`. External attackers → IP blocks; the internal endpoints
+  they compromised → host isolation; exposed/roasted accounts → credential resets; malicious
+  files and confirmed indicators → IOC blocks. Only **external** IPs are ever blocked; only
+  **internal** hosts are isolated — the extractor's own boundary decides which is which.
+- **Three response levels** (`ResponseLevel`) classify confidence/blast-radius: **L1** a
+  threat-intel-confirmed indicator (safe to automate downstream), **L2** inferred from
+  behaviour (review first), **L3** no machine action — a human must act (isolate, reset).
+  The levels never cause PacketIQ to act; they guide the operator.
+- **Ready-to-apply rule text** (`response/rules.py`) — each IP block carries `nftables`,
+  `iptables` and Windows `netsh` command text, with the exact inverse recorded so the action
+  is reversible. Domain and hash blocks carry the IOC (for a resolver / proxy / EDR), not a
+  packet-filter rule.
+- **Append-only audit** — a new `evidence_response_action` table (the evidence store's **v3
+  migration**, `SCHEMA_VERSION` 2→3, created idempotently like every table-adding step) records
+  the advised actions alongside the analysis, written once and never mutated.
+- **Surfaced** from one payload via the shared `copilot/response` formatter: the CLI
+  **`RESPONSE PLAN`** panel (always on in `analyze` + `chat`), **both** copilot contexts
+  (CLI `context_builder` + web `_build_chat_context`), and a read-only web **Response Plan**
+  panel — every one carrying the passive-capture disclaimer.
+- **No new runtime dependency** (pure standard library). No new autouse test guard. Full suite
+  + **100 % statement coverage** green; `ruff` + `mypy` + `bandit` clean. Still 34 detections /
+  21 detector modules (response/ is not a detector).
+- **Verified on real traffic** — `packetiq analyze` on the demo capture produces a correct,
+  prioritised plan (block the external scanner + the C2 peer, isolate the beaconing host, reset
+  the exposed account); the plan persists and round-trips through the evidence store; the web
+  panel renders it with no console errors.
+
+### Known limitations ⚠️ (honest scope — the advisory slice, not auto-enforcement)
+- **PacketIQ executes nothing.** This slice *generates and records* recommendations and the
+  rule text to apply them; it does not run firewall commands, call an EDR/SIEM/SOAR, isolate a
+  host or reset an account. Those adapters — and the emergency-stop / live-rollback machinery
+  that only makes sense once something can be executed — are deliberately **deferred**. The
+  value shipped is the evidence-tied plan and audit; wiring it to an enforcement point is the
+  operator's step, by design and by the passive-capture limit above.
+- **Domain blocks come from threat-intel-confirmed domains and DNS-tunnelling evidence**; other
+  suspicious-domain heuristics are not yet turned into block actions.
+- **A credential-reset action names an account only when a detector put one in its evidence**;
+  where the account is not on the wire, no action is fabricated.
