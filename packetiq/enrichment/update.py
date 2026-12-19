@@ -16,14 +16,13 @@ they are skipped and the bundled snapshot is kept — never blanked.
 import csv
 import datetime
 import io
-import ipaddress
 import json
 from typing import Any
 
 import requests
 
 from packetiq.enrichment.authkey import get_auth_key
-from packetiq.enrichment.feeds import cache_dir, netapi_enabled
+from packetiq.enrichment.feeds import cache_dir
 
 _UA = {"User-Agent": "PacketIQ/1.0 (+threat-intel refresh)"}
 _TIMEOUT = 30
@@ -111,24 +110,8 @@ def _norm_malwarebazaar(text: str) -> list[str]:
     return out
 
 
-def _norm_netapi(text: str) -> list[str]:
-    """NetAPI recent-attacker list -> one validated IPv4/IPv6 address per line."""
-    out = []
-    for raw in text.splitlines():
-        ip = raw.strip()
-        if not ip or ip.startswith("#"):
-            continue
-        try:
-            ipaddress.ip_address(ip)
-        except ValueError:
-            continue
-        out.append(ip)
-    return out
-
-
-# Each feed: filename -> dict(url, header, normalizer[, method, json, form, auth, optin]).
+# Each feed: filename -> dict(url, header, normalizer[, method, json, form, auth]).
 #   auth  — attach the abuse.ch Auth-Key header (feed skipped when no key is set)
-#   optin — only fetched when the opt-in feed is enabled (off by default)
 FEEDS: dict[str, dict[str, Any]] = {
     "feodo_c2.csv": {
         "url": "https://feodotracker.abuse.ch/downloads/ipblocklist.csv",
@@ -161,18 +144,10 @@ FEEDS: dict[str, dict[str, Any]] = {
         "form": {"query": "get_recent", "selector": "time"},
         "auth": True,
     },
-    "netapi_attackers.txt": {
-        "url": "https://netapi.com/api2/netapi-compromised-ips.txt",
-        "header": ("NetAPI recent attacker IPs", "NetAPI (netapi.com) — unverified", "one IP per line"),
-        "normalizer": _norm_netapi,
-        "optin": True,
-    },
 }
 
 _NEEDS_KEY = ("skipped: needs a free abuse.ch Auth-Key — get one at "
               "https://auth.abuse.ch/ then run 'packetiq feeds keys set'")
-_OPTIN_OFF = ("skipped: opt-in feed disabled — enable with PACKETIQ_ENABLE_NETAPI=1 "
-              "or [enrichment] netapi_enabled=true")
 
 
 def update_feeds(progress=None) -> dict:
@@ -190,10 +165,6 @@ def update_feeds(progress=None) -> dict:
     for filename, feed in FEEDS.items():
         if progress:
             progress(filename)
-
-        if feed.get("optin") and not netapi_enabled():
-            results[filename] = _OPTIN_OFF
-            continue
 
         headers = dict(_UA)
         if feed.get("auth"):

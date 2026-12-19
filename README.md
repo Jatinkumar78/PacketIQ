@@ -343,7 +343,6 @@ PacketIQ ships **real, verbatim snapshots** of public OSINT feeds and matches ev
 | **Tor exit list** | Tor Project | Anonymised-source traffic |
 | **Spamhaus DROP** | Spamhaus | Hijacked / bad netblocks (CIDR) |
 | **SSLBL JA3** | abuse.ch | Malicious TLS client fingerprints |
-| **NetAPI** *(opt-in)* | netapi.com | Recent honeypot-attacker IPs — **unverified, off by default**, loaded at MEDIUM so it never overrides a curated hit |
 
 ```bash
 packetiq feeds status      # show loaded feeds + entry counts + abuse.ch key state
@@ -351,7 +350,7 @@ packetiq feeds update      # refresh from source into ~/.packetiq/feeds
 packetiq feeds keys set    # store your free abuse.ch Auth-Key (unlocks ThreatFox + MalwareBazaar refresh)
 ```
 
-Since **21 Oct 2026** abuse.ch requires a **free Auth-Key** ([auth.abuse.ch](https://auth.abuse.ch/)) to refresh ThreatFox and MalwareBazaar; store it with `packetiq feeds keys set` (resolved env → OS keyring → `.env`). The bundled snapshots still load without one. The opt-in NetAPI feed is enabled with `PACKETIQ_ENABLE_NETAPI=1` (or `[enrichment] netapi_enabled = true`).
+Since **21 Oct 2026** abuse.ch requires a **free Auth-Key** ([auth.abuse.ch](https://auth.abuse.ch/)) to refresh ThreatFox and MalwareBazaar; store it with `packetiq feeds keys set` (resolved env → OS keyring → `.env`). The bundled snapshots still load without one.
 
 Bring your own feed with `PACKETIQ_JA3_BLOCKLIST` / `PACKETIQ_YARA_RULES` / `PACKETIQ_FEED_DIR`.
 

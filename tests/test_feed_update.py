@@ -29,10 +29,9 @@ def cache(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _default_gates(monkeypatch):
-    """By default: no abuse.ch key (auth feeds skip) and NetAPI off. Individual
-    tests override these to exercise the authenticated / opt-in paths."""
+    """By default no abuse.ch key is set, so the two authenticated feeds skip.
+    Individual tests override this to exercise the authenticated path."""
     monkeypatch.setattr(upd, "get_auth_key", lambda: None)
-    monkeypatch.setattr(upd, "netapi_enabled", lambda: False)
 
 
 def _fake_requests(monkeypatch, get_handler=None, post_handler=None):
@@ -147,11 +146,6 @@ def test_malwarebazaar_ignores_a_non_ok_status():
     assert upd._norm_malwarebazaar(json.dumps({"query_status": "unknown_auth_key"})) == []
 
 
-def test_netapi_keeps_valid_ips_and_drops_noise():
-    text = "# NetAPI recent attackers\n9.9.9.9\n\n  1.2.3.4  \nnot-an-ip\n2001:db8::1\n"
-    assert upd._norm_netapi(text) == ["9.9.9.9", "1.2.3.4", "2001:db8::1"]
-
-
 # --------------------------------------------------------------------------- #
 #  update_feeds                                                                 #
 # --------------------------------------------------------------------------- #
@@ -163,8 +157,6 @@ def _body_for(url):
         return "185.220.101.1\n"
     if "spamhaus" in url:
         return '{"cidr":"192.0.2.0/24"}\n'
-    if "netapi" in url:
-        return "9.9.9.9\n1.2.3.4\n"
     raise AssertionError(f"unexpected GET {url}")
 
 
@@ -176,9 +168,8 @@ def _post_body_for(url):
     raise AssertionError(f"unexpected POST {url}")
 
 
-def test_a_full_refresh_with_a_key_and_netapi_on_writes_every_feed(cache, monkeypatch):
+def test_a_full_refresh_with_a_key_writes_every_feed(cache, monkeypatch):
     monkeypatch.setattr(upd, "get_auth_key", lambda: "ABUSECH-KEY")
-    monkeypatch.setattr(upd, "netapi_enabled", lambda: True)
     _fake_requests(monkeypatch,
                    get_handler=lambda url, **kw: _ok(_body_for(url)),
                    post_handler=lambda url, **kw: _ok(_post_body_for(url)))
@@ -203,14 +194,6 @@ def test_without_a_key_the_two_abusech_feeds_are_skipped_not_errored(cache, monk
     assert not (cache / "threatfox.tsv").exists()          # snapshot untouched
     # the free feeds still refreshed
     assert isinstance(results["feodo_c2.csv"], int)
-
-
-def test_netapi_is_skipped_when_disabled_and_fetched_when_enabled(cache, monkeypatch):
-    _fake_requests(monkeypatch, get_handler=lambda url, **kw: _ok(_body_for(url)))
-    assert upd.update_feeds()["netapi_attackers.txt"].startswith("skipped: opt-in feed disabled")
-
-    monkeypatch.setattr(upd, "netapi_enabled", lambda: True)
-    assert upd.update_feeds()["netapi_attackers.txt"] == 2
 
 
 def test_the_abusech_feeds_post_with_the_auth_key_header(cache, monkeypatch):

@@ -2666,8 +2666,7 @@ def feeds_update():
 
     Feodo, Tor and Spamhaus DROP refresh freely. ThreatFox and MalwareBazaar
     need a free abuse.ch Auth-Key (required since 21 Oct 2026) — set it with
-    'packetiq feeds keys set'. The opt-in NetAPI feed is fetched only when
-    enabled (PACKETIQ_ENABLE_NETAPI=1).
+    'packetiq feeds keys set'.
     """
     from packetiq.enrichment.feeds import cache_dir, load_store
     from packetiq.enrichment.update import update_feeds

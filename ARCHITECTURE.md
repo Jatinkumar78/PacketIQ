@@ -100,9 +100,7 @@ reads; a failed or skipped feed leaves the previous copy intact, so a refresh ca
 working intel. Since **21 Oct 2026** abuse.ch requires a free **Auth-Key** for ThreatFox and
 MalwareBazaar (their old exports now `410 Gone`), so those two refresh through the authenticated
 JSON APIs with a key resolved `env → OS keyring → .env` (`enrichment/authkey.py`, managed by
-`packetiq feeds keys`); without a key they are skipped and the bundled snapshot is kept. An
-**opt-in** NetAPI attacker-IP feed (off by default; `PACKETIQ_ENABLE_NETAPI=1`) loads last at
-MEDIUM severity so it can never override a curated hit — it is clearly labelled unverified. This
+`packetiq feeds keys`); without a key they are skipped and the bundled snapshot is kept. This
 layer deliberately depends on nothing above it.
 
 **Threat intelligence aggregator (3.0, Phase 4) — `packetiq/threatintel/`.** A provider

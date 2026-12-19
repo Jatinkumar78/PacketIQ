@@ -19,14 +19,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   now shows the key state; `feeds update` reports *skipped* feeds apart from errors.
 - Feodo, Tor and Spamhaus DROP are unchanged and still refresh without a key. (Feodo's
   upstream list is genuinely low-volume at source; its on-disk age is shown in the feeds panel.)
-
-### Added — opt-in NetAPI attacker-IP feed
-
-- **NetAPI** (`netapi.com`) recent honeypot-attacker IPs, **off by default**. Because it is a
-  high-volume, independently-unverified third-party list, it ships disabled and — when enabled
-  with `PACKETIQ_ENABLE_NETAPI=1` (or `[enrichment] netapi_enabled = true`) — loads **last** at
-  **MEDIUM** severity, so it can never downgrade or override a curated abuse.ch / Spamhaus hit.
-  This keeps PacketIQ's honest precision intact while offering extra coverage to those who want it.
+- **Threat-intel cache made resilient.** A read-only or locked cache database
+  (`~/.packetiq/ti_cache.db`, e.g. a hardened read-only container rootfs) no longer crashes
+  `--threat-intel`; the cache now degrades to a best-effort no-op — like the evidence store — and
+  the lookup still returns live verdicts.
+- **Response plan no longer recommends resetting unnamed accounts.** Placeholder credential targets
+  such as `(unknown)` / `(not recoverable from this mechanism)` are dropped, so the advisory plan
+  lists only real accounts.
+- **Feeds-status CLI hint fixed** where Rich markup swallowed a literal `[section]` in a message.
 
 Work towards PacketIQ 3.0, built additively: these phases change nothing about
 how analysis runs — `analyze`, `report` and the web app behave exactly as in
